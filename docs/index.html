@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="theme-color" id="lx-theme-color" content="#f5f7fb">
+<script>(function(){try{var t=localStorage.getItem('lx-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);var d=t?t==='dark':(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches);var m=document.getElementById('lx-theme-color');if(m)m.setAttribute('content',d?'#0f1522':'#f5f7fb');}catch(e){}})();</script>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>勵學基金平台｜後端接入說明（給系統工程師）</title>
+<link rel="stylesheet" href="../assets/style.css">
+<style>
+  .doc { max-width: 980px; margin: 0 auto; padding: 24px 20px 64px; }
+  .doc h1 { font-size: 28px; margin: 8px 0 6px; }
+  .doc h2 { font-size: 21px; margin: 40px 0 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+  .doc h3 { font-size: 16px; margin: 22px 0 8px; }
+  .doc p, .doc li { line-height: 1.75; }
+  .doc ul, .doc ol { padding-left: 1.3em; }
+  .doc code, .doc pre { font-family: var(--mono); font-size: 13px; }
+  .doc :not(pre) > code { background: var(--neutral-soft); padding: 1px 6px; border-radius: 6px; overflow-wrap: anywhere; }
+  .doc pre { background: var(--surface-2, var(--neutral-soft)); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; overflow-x: auto; line-height: 1.55; }
+  .toc { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 4px; }
+  .toc a { font-size: 13px; padding: 8px 12px; min-height: 36px; display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 999px; text-decoration: none; color: var(--ink); background: var(--surface); }
+  .toc a:hover { background: var(--raised); border-color: var(--line-strong); }
+  .kpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 18px 0; }
+  .kpi div { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 16px; min-width: 0; box-shadow: var(--shadow-1); }
+  .kpi b { display: block; font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--brand-ink); }
+  .kpi span { font-size: 13px; color: var(--ink-2); }
+  .diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 12px; overflow-x: auto; box-shadow: var(--shadow-1); }
+  .diagram svg { display: block; min-width: 760px; width: 100%; height: auto; }
+  .doc table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  .doc th, .doc td { text-align: left; vertical-align: top; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  .doc th { font-weight: 700; white-space: nowrap; background: var(--raised); }
+  .doc td code { white-space: nowrap; }
+  .bad { color: var(--danger); font-weight: 600; }
+  .good { color: var(--ok); font-weight: 600; }
+  .dl { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0; }
+</style>
+</head>
+<body>
+<div class="proto-bar">學生提案原型・非東海大學官方系統・所有資料皆為虛構</div>
+<main class="doc">
+  <div class="doc-bar">
+    <p class="faint">東海大學 勵學基金平台・技術文件 v0.5（2026-12-17）</p>
+    <button type="button" class="theme-btn" id="doc-theme-btn" aria-label="切換為夜間模式" title="切換為夜間模式"></button>
+  </div>
+  <h1>後端接入說明</h1>
+  <p class="muted">給接手開發的系統工程師。這個示範站的前端已經完成：學生端、勵學基金辦公室後台、指導老師簽名頁，加上公告、延長收件、勵學金撥款。前端所有讀寫都集中在一個資料層 <code>window.LX</code>（<code>assets/data.js</code>），目前存在瀏覽器的 localStorage。正式上線時只要把 LX 換成呼叫下面的 API，畫面程式不必改。</p>
+
+  <div class="kpi">
+    <div><b>51</b><span>API 操作（OpenAPI 3.1）</span></div>
+    <div><b>21</b><span>資料表（PostgreSQL）</span></div>
+    <div><b>7</b><span>外部系統介接點</span></div>
+    <div><b>1</b><span>要換掉的前端檔（data.js）</span></div>
+  </div>
+  <div class="dl">
+    <a class="btn primary" href="openapi.yaml">openapi.yaml</a>
+    <a class="btn" href="schema.sql">schema.sql</a>
+    <a class="btn ghost" href="../">回示範站</a>
+  </div>
+
+  <nav class="toc" aria-label="目錄">
+    <a href="#arch">架構</a><a href="#auth">身分驗證</a><a href="#ext">外部介接</a><a href="#sign">老師簽名</a>
+    <a href="#pay">勵學金撥款</a><a href="#lx">前端怎麼接</a><a href="#sec">安全與個資</a><a href="#migrate">取代多元培育資料庫</a><a href="#old">舊系統現況</a><a href="#todo">待確認</a>
+  </nav>
+
+  <h2 id="arch">一、架構</h2>
+  <div class="diagram">
+    <svg viewBox="0 0 960 430" role="img" aria-label="系統架構圖：瀏覽器三個前端、平台後端、資料庫與物件儲存，以及學校 OAuth2、校務系統、生輔組名冊、博雅平台、出納組、各單位認列六個外部系統">
+      <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+      <g font-size="13" fill="currentColor" style="color:var(--ink)">
+        <g stroke="currentColor" fill="none" stroke-width="1.3">
+          <rect x="20" y="30" width="200" height="150" rx="12"/>
+          <rect x="370" y="110" width="220" height="130" rx="12" stroke-width="2"/>
+          <rect x="370" y="300" width="100" height="70" rx="10"/><rect x="490" y="300" width="100" height="70" rx="10"/>
+          <rect x="730" y="20" width="210" height="52" rx="10"/><rect x="730" y="86" width="210" height="52" rx="10"/>
+          <rect x="730" y="152" width="210" height="52" rx="10"/><rect x="730" y="218" width="210" height="52" rx="10"/>
+          <rect x="730" y="284" width="210" height="52" rx="10"/><rect x="730" y="350" width="210" height="52" rx="10"/>
+          <path d="M220 105H366" marker-end="url(#ar)"/><path d="M420 240V296" marker-end="url(#ar)"/><path d="M540 240V296" marker-end="url(#ar)"/>
+          <path d="M590 130L726 46" marker-end="url(#ar)"/><path d="M590 150L726 112" marker-end="url(#ar)"/><path d="M590 170L726 178" marker-end="url(#ar)"/>
+          <path d="M590 190L726 244" marker-end="url(#ar)"/><path d="M590 215L726 310" marker-end="url(#ar)"/><path d="M726 376L594 230" marker-end="url(#ar)"/>
+        </g>
+        <text x="36" y="56" font-weight="700">瀏覽器（靜態前端）</text>
+        <text x="36" y="84">學生端　/</text><text x="36" y="108">辦公室後台　/teacher/</text><text x="36" y="132">老師簽名頁　/sign.html</text>
+        <text x="36" y="160" fill="var(--ink-2)">換掉 data.js → api.js</text>
+        <text x="236" y="96" fill="var(--ink-2)">HTTPS＋Session</text>
+        <text x="386" y="138" font-weight="700">平台後端 /api/v1</text>
+        <text x="386" y="164">規則引擎（時數、缺漏、簽名）</text><text x="386" y="188">公告、收件設定、撥款批次</text><text x="386" y="212">排程：名冊同步、提醒寄信</text>
+        <text x="386" y="332">PostgreSQL</text><text x="386" y="354" fill="var(--ink-2)">21 張表</text>
+        <text x="502" y="332">物件儲存</text><text x="502" y="354" fill="var(--ink-2)">檔案、簽名</text>
+        <text x="744" y="44" font-weight="700">學校 OAuth2</text><text x="744" y="62" fill="var(--ink-2)">oauth.thu.edu.tw</text>
+        <text x="744" y="110" font-weight="700">東海學生資訊網</text><text x="744" y="128" fill="var(--ink-2)">學籍、身分證、帳戶、課表、成績</text>
+        <text x="744" y="176" font-weight="700">生輔組勵學名冊</text><text x="744" y="194" fill="var(--ink-2)">只傳「是否具資格」</text>
+        <text x="744" y="242" font-weight="700">博雅學習歷程平台</text><text x="744" y="260" fill="var(--ink-2)">已認證活動 L0–L2</text>
+        <text x="744" y="308" font-weight="700">出納組</text><text x="744" y="326" fill="var(--ink-2)">撥款清冊、入帳回報</text>
+        <text x="744" y="374" font-weight="700">各單位認列 → 匯入</text><text x="744" y="392" fill="var(--ink-2)">職涯輔導、勞作教育、學務處活動</text>
+      </g>
+    </svg>
+  </div>
+  <p>後端語言不限（學校現有系統多為 .NET，用 ASP.NET Core 8 或 Python FastAPI 都可以），資料庫建議 PostgreSQL。前端不需要建置流程：原生 JavaScript，沒有任何框架或 CDN，直接放在任何靜態主機或後端的 wwwroot 底下就能用。</p>
+
+  <h2 id="auth">二、身分驗證：沿用學校 OAuth2</h2>
+  <p>現行的多元培育資料庫已經串接 <code>https://oauth.thu.edu.tw/v1/index.php/oauth/authorize</code>（從它的公開前端程式可以看到），新平台直接用同一套，學生不需要另外記帳號密碼。</p>
+  <ol>
+    <li>瀏覽器到 <code>GET /api/v1/auth/login</code>，後端產生 <code>state</code> 與 PKCE <code>code_verifier</code>，導向學校授權頁。</li>
+    <li>回到 <code>/auth/callback</code> 後，後端用 code 換 token，取得學號或人事代號，<strong>token 只留在伺服器端</strong>。</li>
+    <li>依身分決定角色：有學籍，而且本學期名冊為 <code>eligible=true</code> → 學生；在 <code>staff</code> 名單裡 → 承辦或稽核。</li>
+    <li>建立伺服器端 Session，發 <code>lixue_sid</code> Cookie（<code>HttpOnly; Secure; SameSite=Lax</code>），再依角色導向 <code>/</code> 或 <code>/teacher/</code>。示範站登入頁的「點選身分」就是這一步的替身。</li>
+  </ol>
+  <p>會改資料的請求一律要帶 <code>X-CSRF-Token</code>。改項目內容要帶 <code>If-Match: version</code>，學生在兩個分頁同時編輯時才不會互蓋（示範站用 storage 事件同步，正式版回 409 再提示重新整理）。</p>
+
+  <h2 id="ext">三、外部系統介接</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>系統</th><th>拿什麼</th><th>方式</th><th>省掉的人工作業</th></tr></thead>
+    <tbody>
+      <tr><td>學校 OAuth2</td><td>學號／人事代號、姓名</td><td>Authorization Code＋PKCE</td><td>另設帳號密碼</td></tr>
+      <tr><td>東海學生資訊網：學籍與個人資料</td><td>系所、年級、在學狀態、手機、Email、通訊地址</td><td>每日同步（現有的 <code>ThuApi</code> 介面，多元培育資料庫已在呼叫 <code>GetSelectCourseList</code>）</td><td>休學、延畢生自動排除</td></tr>
+      <tr><td>東海學生資訊網：課表、成績、名次</td><td>組伴學習申請要附的課表、歷年成績、名次證明</td><td>學生按「從學生資訊網帶入」後即時查詢，產生唯讀 PDF 附件（示範站已可操作：<code>LX.fetchFromSIS</code>）</td><td>學生到成績列印機台申請，再掃描上傳</td></tr>
+      <tr><td>東海學生資訊網：身分證字號、學雜費退費帳戶</td><td>出納清冊與所得申報需要的身分證字號、銀行代號、帳號</td><td>產生撥款清冊時由後端即時查詢，<strong>不落地存放</strong>；畫面只顯示帳戶末四碼，身分證字號完全不顯示</td><td>學生在多元培育資料庫重填身分證字號與帳號（重複蒐集、打錯就撥款失敗）</td></tr>
+      <tr><td>生輔組勵學名冊</td><td>學號、學期、是否具資格、生效日</td><td><code>POST /integrations/eligibility</code>（每日）</td><td>開學後每次名冊異動都要人工加退 iLearn 課程</td></tr>
+      <tr><td>博雅學習歷程平台</td><td>已認證活動清單（等級、開課單位）</td><td>期末自動帶入，排除職涯輔導、勞教處開設的課程</td><td>學生下載「活動歷程證明」PDF，承辦逐張數場次</td></tr>
+      <tr><td>出納組</td><td>撥款清冊、入帳結果</td><td>批次匯出出納格式檔；入帳結果回呼 <code>/integrations/disbursements/{batchId}</code></td><td>官網手動更新「每月經費核撥情況」表</td></tr>
+      <tr><td>各單位活動資訊</td><td>活動名稱、時間、地點、名額、報名截止、可認列的面向（博雅等級、職涯輔導…）</td><td><code>POST /integrations/activities</code> 推送；報名仍在各單位或活動報名系統</td><td>學生要逐一翻 iLearn 公告、官網、IG、LINE 才知道有哪些活動能拿勵學金；本平台依學生的計畫與博雅進度推薦，可收藏、加入行事曆</td></tr>
+      <tr><td>各單位認列</td><td>職涯輔導、勞作教育、學務處活動的核定金額</td><td><code>POST /integrations/credits</code>，HMAC-SHA256 簽章，用 <code>ref</code> 確保重送也不會重複入帳</td><td>學生每月自己到多元培育資料庫確認點數，跨月不受理</td></tr>
+    </tbody>
+  </table></div>
+  <p class="faint">UCAN、eWant 沒有公開 API：學生上傳 PDF 或截圖。後端用 pdftotext 抓出 UCAN 報告上的測驗日期，自動比對期末是否重新施測（示範站讓學生自己填日期，伺服器再驗證）。</p>
+
+  <h2 id="sign">四、指導老師簽名：老師不需要帳號</h2>
+  <p>以前的做法是學生印出紙本，拿去找系上或外系老師討論後簽名。新流程讓老師完全不用登入：</p>
+  <ul>
+    <li><strong>當面簽名</strong>：學生在自己的手機或平板上開簽名模式，老師看完內容摘要，用手指或觸控筆在畫布上簽名、打字寫評語。對應 <code>POST /items/{id}/signatures</code>。</li>
+    <li><strong>簽名連結</strong>：學生產生一次性連結，用 LINE 或 Email 傳給老師，老師用自己的手機打開 <code>/sign.html#t=…</code> 簽名。token 長 128 位元以上，72 小時內有效、只能用一次，資料庫只存它的 SHA-256。對應 <code>POST /items/{id}/sign-links</code>、<code>GET|POST /sign/{token}</code>。</li>
+  </ul>
+  <p><strong>防竄改</strong>：簽名當下，後端把項目內容（表單、紀錄、檔案雜湊）先用 RFC 8785 正規化，再算出 SHA-256 存進 <code>signatures.content_sha256</code>。之後只要內容有任何變動，簽名狀態就從 <code>valid</code> 變成 <code>stale</code>，送出會被擋下，必須請老師重簽。舊簽名只標記 <code>revoked_at</code>、不刪除，留作稽核。承辦後台會顯示「簽名後內容未變動」與雜湊前 8 碼。示範站用 64 位元 FNV-1a 示意（<code>LX.contentHash</code>），驗證邏輯和正式版一樣。</p>
+  <pre>學生 ── 產生連結 ──▶ 平台 ── token（只出現一次）──▶ 老師手機
+老師 ── GET /sign/{token} ──▶ 平台回傳內容摘要
+老師 ── POST /sign/{token} {name, comment, image} ──▶ 平台：驗內容完整 → 算 content_sha256 → 存簽名 → 連結作廢
+學生分頁 ◀── 推播／重新整理 ── 簽名狀態 valid，可以送出</pre>
+
+  <h2 id="pay">五、勵學金撥款：從核定到入帳</h2>
+  <ol>
+    <li><strong>自動核定</strong>：承辦按「通過」時，同一筆交易內跑 <code>syncAwards</code>。組伴學習按月、每 10 小時一個單位，每學期最多 30 小時；樂學培育按輪，期初 1,500 元、期末 1,800 元；專業實踐、跨域在整個計畫通過後依級距核定；博雅、共通職能的金額先留空，由承辦核定。</li>
+    <li><strong>外部單位匯入</strong>：講座、工作坊、職涯輔導由各單位自己辦，核定後呼叫 <code>/integrations/credits</code> 匯入，和本平台的勵學金走同一條撥款流程。</li>
+    <li><strong>撥款批次</strong>：出納組的收件方式（每月分批或學期末一次彙整）尚待確認，所以批次不綁月份。承辦勾選待撥款的項目建立批次，名稱可以自訂，例如「115-1 期末一次撥款」。</li>
+    <li><strong>最後確認</strong>：送出納組前會開一個確認面板，列出筆數、學生數、合計、每位學生的金額，並檢查金額是否都已核定、帳戶是否齊全。承辦勾選「已核對」才能送出；確認時間與備註會寫進批次紀錄（<code>checkBatch</code>、<code>markBatch(id, 'sent', null, {note})</code>）。之後匯出清冊（身分證字號與完整帳號由後端即時向學生資訊網查詢，下載前要再驗證一次身分並寫入稽核紀錄），入帳後登錄日期。</li>
+    <li><strong>學生端</strong>：「勵學金」頁列出每一筆的狀態：已核定 → 撥款作業中 → 已入帳某月某日。帳戶只顯示末四碼。</li>
+  </ol>
+
+  <h2 id="lx">六、前端怎麼接：把 LX 換成 API</h2>
+  <p>畫面程式（student.js、teacher.js、sign.js）只呼叫 <code>window.LX</code>，從不直接碰 localStorage。正式版新增一支 <code>api.js</code>，提供同名函式，改成呼叫 API，再把 HTML 裡的 <code>data.js</code> 換成它就好。規則函式（<code>logStats</code>、<code>missing</code>、<code>dueText</code>）前後端共用同一份邏輯：前端用來即時提示，後端在送出時再驗證一次。</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>前端（LX）</th><th>API</th><th>備註</th></tr></thead>
+    <tbody>
+      <tr><td><code>LX.plansOf(sid)</code>、<code>LX.itemsOfStudent</code></td><td><code>GET /me/plans</code></td><td>一次拿齊，前端快取</td></tr>
+      <tr><td><code>LX.item(id)</code></td><td><code>GET /items/{id}</code></td><td>回傳 ETag＝version</td></tr>
+      <tr><td><code>LX.saveDraft(id, data)</code></td><td><code>PATCH /items/{id}</code></td><td>If-Match；800 毫秒防抖</td></tr>
+      <tr><td><code>LX.upsertLog</code>／<code>LX.removeLog</code></td><td><code>POST|PUT|DELETE /items/{id}/log/…</code></td><td>回傳 logStats 試算</td></tr>
+      <tr><td><code>LX.addFile</code>／<code>LX.removeFile</code></td><td><code>POST /items/{id}/files</code>（預簽網址）</td><td>上傳後背景掃毒</td></tr>
+      <tr><td><code>LX.submit</code>／<code>LX.withdraw</code></td><td><code>POST /items/{id}/submit|withdraw</code></td><td>422 回傳 missing 陣列</td></tr>
+      <tr><td><code>LX.signItem</code>／<code>LX.clearSign</code></td><td><code>POST|DELETE /items/{id}/signatures</code></td><td>image 為 PNG dataURL</td></tr>
+      <tr><td><code>LX.createSignLink</code></td><td><code>POST /items/{id}/sign-links</code></td><td>可代寄老師信箱</td></tr>
+      <tr><td><code>LX.signRequest</code>／<code>LX.signByToken</code></td><td><code>GET|POST /sign/{token}</code></td><td>免登入，限流</td></tr>
+      <tr><td><code>LX.noticesFor</code>／<code>LX.markRead</code></td><td><code>GET /me/notices</code>、<code>POST /notices/{id}/read</code></td><td></td></tr>
+      <tr><td><code>LX.awardsFor</code>／<code>LX.accountOf</code></td><td><code>GET /me/awards</code>、<code>GET /me/account</code></td><td>帳號只回末四碼</td></tr>
+      <tr><td><code>LX.approve</code>／<code>LX.returnItem</code></td><td><code>POST /items/{id}/approve|return</code></td><td>通過時同一交易核定勵學金</td></tr>
+      <tr><td><code>LX.postNotice</code>／<code>LX.updateNotice</code>／<code>LX.deleteNotice</code></td><td><code>/office/notices…</code></td><td>同步寄學校信箱</td></tr>
+      <tr><td><code>LX.extendDue</code>／<code>LX.clearDue</code>／<code>LX.pendingFor</code></td><td><code>/office/deadlines/{type}/{key}…</code></td><td></td></tr>
+      <tr><td><code>LX.setAwardAmount</code>、<code>LX.createBatch</code>、<code>LX.markBatch</code></td><td><code>/office/awards…</code>、<code>/office/batches…</code></td><td>每一步寫 audit_log</td></tr>
+      <tr><td><code>LX.importCredits</code></td><td><code>POST /integrations/credits</code></td><td>機器對機器，HMAC 簽章</td></tr>
+      <tr><td><code>LX.onChange</code></td><td>Server-Sent Events <code>GET /me/events</code></td><td>取代示範站的 storage 事件</td></tr>
+    </tbody>
+  </table></div>
+  <pre>// api.js 範例：與 data.js 同名同參數，畫面程式不用改
+async function call(method, path, body, etag) {
+  const r = await fetch('/api/v1' + path, { method, credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf(), ...(etag ? { 'If-Match': etag } : {}) },
+    body: body ? JSON.stringify(body) : undefined });
+  if (r.status === 422) return { ok: false, missing: (await r.json()).missing };
+  if (!r.ok) throw new ApiError(r.status, await r.json());
+  return r.status === 204 ? null : r.json();
+}
+LX.submit = (id, note) =&gt; call('POST', `/items/${id}/submit`, { note });</pre>
+
+  <h2 id="sec">七、安全與個資</h2>
+  <ul>
+    <li><strong>不讓學生重填個資</strong>：身分證字號、帳戶、手機、地址都已在東海學生資訊網，本平台不提供輸入欄位。身分證字號與完整帳號只在後端產生出納清冊時向學生資訊網即時查詢，用完即丟、不寫進本平台資料庫；每次查詢都寫進 <code>audit_log</code>。畫面只顯示帳戶末四碼。</li>
+    <li>不存勵學身分的認定原因（例如是哪一種補助），只存學期與「是否具資格」。畫面上不出現任何身分標籤。資料有誤一律請學生到學生資訊網更正，單一資料來源。</li>
+    <li>歷程表 <code>item_events</code> 只能新增、不能修改，用資料庫規則擋下 UPDATE 與 DELETE。</li>
+    <li>上傳檔用白名單（PDF、圖片、Office 文件），單檔 20 MB 以下，先掃毒才能下載。</li>
+    <li>CSP：<code>default-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'</code>；不使用 <code>unsafe-eval</code>。前端所有字串都先 <code>LX.esc()</code> 跳脫，公告網址只轉換 https。</li>
+    <li>簽名連結頁加 <code>Referrer-Policy: no-referrer</code>，token 放在網址的 <code>#</code> 後面，不會進伺服器紀錄或 Referer。</li>
+    <li>示範站的審核結果只有本人看得到，不再像官網那樣把學號名單公開貼出來。</li>
+  </ul>
+
+  <h2 id="migrate">八、取代多元培育資料庫（thucoin.thu.edu.tw）</h2>
+  <ol>
+    <li><strong>盤點</strong>：匯出舊系統的學生、點數與勵學金明細、撥款紀錄（請電算中心從資料庫直接匯出，不走它的前端）。舊系統裡學生自填的身分證字號與帳號不搬移，新平台一律以學生資訊網為準。</li>
+    <li><strong>對照舊面向</strong>：領袖培育、服務實踐 → 共通職能；課輔（受輔、輔導、自主學習）→ 組伴學習；學習型實習 → 各系專業學術實踐（依實際內容調整）；職涯輔導 → 外部單位認列。</li>
+    <li><strong>平行運作一個月</strong>：新平台負責核定與批次，舊平台只供查詢；兩邊每月對帳一次。</li>
+    <li><strong>切換</strong>：舊網址改成導向新平台的「勵學金」頁，公告通知學生不必再每月確認點數。</li>
+    <li><strong>下線</strong>：舊平台的資料庫與檔案依學校保存年限封存，含身分證字號與自填帳號的欄位要在封存前銷毀或加密。</li>
+  </ol>
+
+  <h2 id="old">九、舊系統現況（2026-12-17 只看它公開的首頁與前端靜態檔，沒有登入，也沒有呼叫它的 API）</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>觀察</th><th>影響</th><th>新平台的做法</th></tr></thead>
+    <tbody>
+      <tr><td class="bad">TLS 憑證 2026-11-24 已過期（Let's Encrypt，沒有自動續期）</td><td>瀏覽器顯示不安全警告，學生被訓練成「直接按繼續」</td><td class="good">校方憑證，自動續期並監控</td></tr>
+      <tr><td class="bad">CSP 寫成 <code>default-src * 'unsafe-inline' 'unsafe-eval'</code></td><td>等於沒有 CSP</td><td class="good">嚴格 CSP，不用 eval</td></tr>
+      <tr><td class="bad">登入 token 存在 localStorage（<code>setAccessToken</code>）</td><td>只要有一個 XSS 就能偷走帳號</td><td class="good">HttpOnly Session Cookie</td></tr>
+      <tr><td class="bad">表單收身分證字號，學生自己輸入銀行帳號；銀行清單寫死在程式裡，還列著中央信託、慶豐、寶華、建華等早已不存在的銀行</td><td>個資過度蒐集；帳號打錯就撥款失敗</td><td class="good">帳戶從校務系統帶入，不收身分證字號</td></tr>
+      <tr><td>API 開在 <code>:5000</code>，RPC 風格（例如 <code>/api/Coach/AddCoachClassRecord</code>）</td><td>防火牆要多開埠；難以做版本管理</td><td class="good">REST、<code>/api/v1</code>、OpenAPI 文件</td></tr>
+      <tr><td>正式環境還留著 randomuser.me 假頭像、freepik 圖庫照片，以及 <code>path/to/framework7.min.css</code> 這種範本路徑</td><td>有外部資源依賴；看得出開發沒有收尾</td><td class="good">零外部資源</td></tr>
+      <tr><td><code>user-scalable=no</code> 禁止縮放</td><td>弱視使用者無法放大</td><td class="good">允許縮放，字級 ≥ 12px</td></tr>
+      <tr><td>面向分類停在舊版（領袖培育、服務實踐、學習型實習），沒有跨域、樂學培育、各系專業學術實踐</td><td>新面向只能靠 iLearn 作業區和紙本</td><td class="good">六大面向全部線上</td></tr>
+      <tr><td>每月要學生自己上去確認點數，跨月不受理</td><td>忘記確認就領不到錢</td><td class="good">通過即核定，不需要學生確認</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2 id="todo">十、待與電算中心、出納組確認</h2>
+  <ul>
+    <li>OAuth2 的 client 註冊方式、可取得的 scope（學號、人事代號、身分別）。</li>
+    <li>東海學生資訊網（校務系統）API 的實際端點與授權方式：學籍與個人資料、身分證字號、學雜費退費帳戶、課表、成績與名次；以及後端查詢身分證字號與帳號時的稽核要求。</li>
+    <li>生輔組名冊要用推送還是拉取，以及同步頻率。</li>
+    <li>博雅學習歷程平台能不能開放查詢 API；不能的話，改用學生授權後的匯出檔。</li>
+    <li>出納組的收件方式（每月分批或學期末一次彙整）、撥款清冊格式（Excel 欄位、銀行代號清單版本），以及入帳結果的回傳方式。</li>
+    <li>主機與網域（建議 <code>lixue.thu.edu.tw</code>）、物件儲存、寄信用的 SMTP relay。</li>
+  </ul>
+  <p class="faint" style="margin-top:32px">這份文件與示範站由學生提案製作，所有人名與資料都是虛構的。舊系統的觀察只來自公開可見的首頁與前端靜態檔。</p>
+</main>
+<script>
+(function(){
+  var btn = document.getElementById('doc-theme-btn');
+  if (!btn) return;
+  var SUN = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>';
+  var MOON = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+  var mq = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+  function isDark() {
+    var t = document.documentElement.getAttribute('data-theme');
+    if (t === 'dark') return true;
+    if (t === 'light') return false;
+    return !!(mq && mq.matches);
+  }
+  function sync() {
+    var d = isDark();
+    btn.innerHTML = d ? SUN : MOON;
+    var label = d ? '切換為白天模式' : '切換為夜間模式';
+    btn.setAttribute('aria-label', label);
+    btn.setAttribute('title', label);
+    var m = document.getElementById('lx-theme-color');
+    if (m) m.setAttribute('content', d ? '#0f1522' : '#f5f7fb');
+  }
+  btn.addEventListener('click', function () {
+    var next = isDark() ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    try { localStorage.setItem('lx-theme', next); } catch (e) {}
+    sync();
+  });
+  if (mq && mq.addEventListener) mq.addEventListener('change', sync);
+  window.addEventListener('storage', function (e) {
+    if (e.key !== 'lx-theme') return;
+    if (e.newValue === 'light' || e.newValue === 'dark') document.documentElement.setAttribute('data-theme', e.newValue);
+    else document.documentElement.removeAttribute('data-theme');
+    sync();
+  });
+  sync();
+})();
+</script>
+</body>
+</html>
