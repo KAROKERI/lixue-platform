@@ -568,7 +568,7 @@
             LOGIN_ART_SVG +
           '</section>' +
           '<div class="card">' +
-            '<div class="seal">勵</div>' +
+            '<div class="seal">' + LX.MARK_SVG + '</div>' +
             '<h1>東海大學 勵學基金平台</h1>' +
             '<p class="muted" style="margin-top:4px">學習輔導申請、繳交與勵學金</p>' +
             '<button type="button" class="btn primary block" style="margin-top:24px" data-act="login-sso">以東海大學帳號登入</button>' +
@@ -652,7 +652,7 @@
       '<header class="topbar" style="' + headerStyle + '">' +
         '<button type="button" class="skip-btn" data-act="skip-main">跳到主要內容</button>' +
         '<a class="brandmark" href="#/" data-nav="fresh" aria-label="勵學基金首頁" style="' + brandStyle + '">' +
-          '<span class="seal" style="' + sealStyle + '">勵</span>' +
+          '<span class="seal" style="' + sealStyle + '">' + LX.MARK_SVG + '</span>' +
           '<span>' +
             '<span class="name" style="' + nameStyle + '">' + (narrow ? '勵學' : '勵學基金') + '</span>' +
             (narrow ? '' : '<span class="sub">' + LX.esc(LX.TERM) + '</span>') +

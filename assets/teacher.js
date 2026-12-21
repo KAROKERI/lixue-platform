@@ -303,7 +303,7 @@
           '</div>' +
           LOGIN_ART_SVG +
         '</section>' +
-        '<div class="card"><div class="seal">勵</div><h1>東海大學 勵學基金平台</h1><p class="muted" style="margin-top:4px">學習輔導申請、繳交與勵學金</p>' +
+        '<div class="card"><div class="seal">' + LX.MARK_SVG + '</div><h1>東海大學 勵學基金平台</h1><p class="muted" style="margin-top:4px">學習輔導申請、繳交與勵學金</p>' +
           '<div style="margin-top:24px"><button type="button" class="btn primary block" style="white-space:normal;text-align:center" data-act="loginSso">以東海大學帳號登入</button></div>' +
           '<div class="faint" style="margin-top:18px;margin-bottom:8px">示範身分快速進入</div>' +
           '<div class="stack">' +
@@ -325,7 +325,7 @@
   function renderTop(t) {
     var nw = mqNarrow.matches, el = document.getElementById('top');
     if (!el) return;
-    var h = '<a class="brandmark" href="#/" aria-label="勵學基金 管理後台 首頁"><span class="seal">勵</span>' +
+    var h = '<a class="brandmark" href="#/" aria-label="勵學基金 管理後台 首頁"><span class="seal">' + LX.MARK_SVG + '</span>' +
       (nw ? '' : '<span><span class="name">勵學基金 管理後台</span><span class="sub">' + esc(LX.TERM) + '</span></span>') + '</a>';
     h += '<div class="search" id="search" role="search">' + '<span class="sicon">' + ICON.search + '</span>' +
       '<input class="input" id="q" type="text" autocomplete="off" spellcheck="false" placeholder="找學生：姓名、學號、系級或計畫" aria-label="找學生：姓名、學號、系級或計畫" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list"' +

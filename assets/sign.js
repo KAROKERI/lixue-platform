@@ -44,7 +44,7 @@
     return (
       '<header class="topbar">' +
         '<div class="brandmark">' +
-          '<span class="seal">勵</span>' +
+          '<span class="seal">' + LX.MARK_SVG + '</span>' +
           '<span>' +
             '<span class="name">勵學基金・指導老師簽名</span>' +
             '<span class="sub">' + LX.esc(LX.TERM) + '</span>' +

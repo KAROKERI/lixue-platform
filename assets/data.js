@@ -4,6 +4,8 @@
 (function () {
   'use strict';
 
+  // 左上角標誌：路思義教堂剪影（雙曲拋物面外殼＋菱形格紋），全站共用，currentColor 跟著日夜主題換色
+  var MARK_SVG = '<svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><mask id="lxLuce" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="32"><rect width="32" height="32" fill="#fff"/><path d="M-2 -58.5L34 -13.5M-2 -52.9L34 -7.9M-2 -47.3L34 -2.3M-2 -41.7L34 3.3M-2 -36.1L34 8.9M-2 -30.5L34 14.5M-2 -24.9L34 20.1M-2 -19.3L34 25.7M-2 -13.7L34 31.3M-2 -8.1L34 36.9M-2 -2.5L34 42.5M-2 3.1L34 48.1M-2 8.7L34 53.7M-2 14.3L34 59.3M-2 19.9L34 64.9M-2 25.5L34 70.5M-2 31.1L34 76.1M-2 36.7L34 81.7M-2 42.3L34 87.3M-2 47.9L34 92.9M-2 53.5L34 98.5M-2 59.1L34 104.1M-2 -53.5L34 -98.5M-2 -47.9L34 -92.9M-2 -42.3L34 -87.3M-2 -36.7L34 -81.7M-2 -31.1L34 -76.1M-2 -25.5L34 -70.5M-2 -19.9L34 -64.9M-2 -14.3L34 -59.3M-2 -8.7L34 -53.7M-2 -3.1L34 -48.1M-2 2.5L34 -42.5M-2 8.1L34 -36.9M-2 13.7L34 -31.3M-2 19.3L34 -25.7M-2 24.9L34 -20.1M-2 30.5L34 -14.5M-2 36.1L34 -8.9M-2 41.7L34 -3.3M-2 47.3L34 2.3M-2 52.9L34 7.9M-2 58.5L34 13.5M-2 64.1L34 19.1" stroke="#000" stroke-width="1.15"/></mask><path fill="currentColor" mask="url(#lxLuce)" d="M3.6 27Q11.6 22.6 14.85 3.4L14.85 27ZM28.4 27Q20.4 22.6 17.15 3.4L17.15 27Z"/><path fill="none" stroke="currentColor" stroke-width="1" stroke-linejoin="round" d="M3.6 27Q11.6 22.6 14.85 3.4L14.85 27ZM28.4 27Q20.4 22.6 17.15 3.4L17.15 27Z"/><path d="M2.4 28.6H29.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
   var KEY = 'lixue-demo-v8';
   var NOW = new Date('2026-12-03T10:30:00+08:00');   // 示範情境日期（截止前一週）
   var TERM = '115 學年度第 1 學期';
@@ -1176,7 +1178,7 @@
     upsertLog: upsertLog, removeLog: removeLog, comment: comment,
     approve: approve, returnItem: returnItem, payoutRows: payoutRows,
     contentHash: contentHash, signStatus: signStatus, signItem: signItem, clearSign: clearSign, createSignLink: createSignLink,
-    signRequest: signRequest, signByToken: signByToken, mentorOf: mentorOf, missingBeforeSign: missingBeforeSign, missingDetail: missingDetail,
+    signRequest: signRequest, signByToken: signByToken, mentorOf: mentorOf, missingBeforeSign: missingBeforeSign, missingDetail: missingDetail, MARK_SVG: MARK_SVG,
     syncAwards: syncAwards, awards: awards, awardsFor: awardsFor, awardStatus: awardStatus, setAwardAmount: setAwardAmount,
     batches: batches, batch: batch, batchTotal: batchTotal, checkBatch: checkBatch, createBatch: createBatch, markBatch: markBatch, removeFromBatch: removeFromBatch, deleteBatch: deleteBatch,
     importCredits: importCredits, accountOf: accountOf, SIS: SIS, fetchFromSIS: fetchFromSIS,

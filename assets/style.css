@@ -362,6 +362,7 @@ a:focus:not(:focus-visible), button:focus:not(:focus-visible) {
     background: linear-gradient(145deg, #a7c2ff 0%, var(--brand) 70%, #6d95f5 100%);
   }
 }
+.seal svg { width: 76%; height: 76%; display: block; }
 .brandmark .name {
   font: 700 15.5px/1.2 var(--sans);
   white-space: nowrap;
