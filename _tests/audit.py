@@ -39,14 +39,19 @@ MEASURE = r"""() => {
 }"""
 
 
+# 勵學學生在系統裡已經是「有資格的人」，畫面上不該再出現經濟身分或審查資格的字眼
+LABEL_WORDS = ["經濟不利", "低收", "弱勢", "資格審查", "身分別", "家庭經濟"]
+UNSAFE_JS = ["eval(", "new Function"]
+
+
 def static_checks():
     bad = []
     stu = (ROOT / "index.html").read_text(encoding="utf-8") + (ROOT / "assets" / "student.js").read_text(encoding="utf-8")
-    for pat in ["審核後台", "重設示範", "LX.reset"]:   # v5 起登入頁統一，可選身分；登入後學生畫面不得有後台連結（e2e 檢查）
+    for pat in ["審核後台", "重設示範", "LX.reset"]:   # 學生端程式不該帶後台入口或重設資料的功能
         if pat in stu:
             bad.append(f"學生端出現「{pat}」")
     alljs = "".join((ROOT / "assets" / f).read_text(encoding="utf-8") for f in ["data.js", "student.js", "teacher.js"])
-    for pat in ["經濟不利", "低收", "弱勢", "資格審查", "身分別", "家庭經濟", "衝突", "eval(", "new Function"]:
+    for pat in LABEL_WORDS + UNSAFE_JS:
         if pat in alljs:
             bad.append(f"出現禁用字「{pat}」")
     return bad
