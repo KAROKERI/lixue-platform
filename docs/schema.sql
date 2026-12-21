@@ -1,7 +1,11 @@
 -- 東海大學勵學基金平台｜資料表草案（PostgreSQL 15+）
 -- 對應前端示範站 assets/data.js 的資料結構；欄位命名採 snake_case。
--- 原則：個資最小化（身分證字號、完整帳號留在東海學生資訊網，需要時才即時查詢；不存勵學身分的認定原因）、狀態變更全部寫入 item_events（只增不改）、
---       簽名綁定內容雜湊、撥款帳號加密存放並只顯示末四碼。
+-- 原則：
+--   1. 個資最小化：身分證字號與完整撥款帳號留在東海學生資訊網，產生出納清冊時才由後端即時查詢、不落地；
+--      本平台只存銀行代號與帳號末四碼（payout_accounts），也不存勵學身分的認定原因。
+--   2. 核心資料不硬刪：plans、items 以 archived_at 封存；歷程（item_events）、簽名（signatures）、稽核（audit_log）只增不改。
+--      因此相關外鍵一律 ON DELETE RESTRICT，避免刪除主資料時把稽核證據一起刪掉。
+--   3. 簽名綁定內容的 SHA-256；簽名者的身分驗證另見 sign_links（由系統寄到校內信箱）。
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
@@ -74,12 +78,13 @@ CREATE TABLE plans (
   category     text,                          -- 跨域類別
   topic        text,
   created_at   timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (student_no, term, plan_type, topic) -- 跨域每學期限 1 個主題由應用層再檢查
+  archived_at  timestamptz,                   -- 封存（不硬刪）
+  UNIQUE NULLS NOT DISTINCT (student_no, term, plan_type, topic)   -- PG15+：主題空白也算重複；跨域每學期限 1 個主題由應用層再檢查
 );
 
 CREATE TABLE items (
   item_id      uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  plan_id      uuid NOT NULL REFERENCES plans ON DELETE CASCADE,
+  plan_id      uuid NOT NULL REFERENCES plans ON DELETE RESTRICT,
   key          text NOT NULL,
   state        item_state NOT NULL DEFAULT 'todo',
   data         jsonb NOT NULL DEFAULT '{}',   -- 表單內容（欄位依 form_code）
@@ -87,13 +92,14 @@ CREATE TABLE items (
   reviewed_at  timestamptz,
   late         boolean NOT NULL DEFAULT false,
   version      integer NOT NULL DEFAULT 1,    -- 樂觀鎖：PATCH 需帶 If-Match，避免兩個分頁互蓋
+  archived_at  timestamptz,                   -- 封存（不硬刪）
   updated_at   timestamptz NOT NULL DEFAULT now(),
   UNIQUE (plan_id, key)
 );
 
 CREATE TABLE log_entries (                    -- 學習紀錄（時數規則在應用層的 logStats 計算，與前端共用同一份規則）
   entry_id   uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  item_id    uuid NOT NULL REFERENCES items ON DELETE CASCADE,
+  item_id    uuid NOT NULL REFERENCES items ON DELETE RESTRICT,
   day        date NOT NULL,
   start_time time,                            -- 組伴學習記起訖時間
   end_time   time,
@@ -105,7 +111,7 @@ CREATE TABLE log_entries (                    -- 學習紀錄（時數規則在�
 
 CREATE TABLE files (                          -- 上傳檔放物件儲存（S3 相容或校內 NAS），這裡只存中繼資料
   file_id     uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  item_id     uuid NOT NULL REFERENCES items ON DELETE CASCADE,
+  item_id     uuid NOT NULL REFERENCES items ON DELETE RESTRICT,
   slot        text,                           -- 例：職業興趣探索、本學期課表
   name        text NOT NULL,
   mime        text NOT NULL,
@@ -131,11 +137,24 @@ CREATE RULE item_events_no_update AS ON UPDATE TO item_events DO INSTEAD NOTHING
 CREATE RULE item_events_no_delete AS ON DELETE TO item_events DO INSTEAD NOTHING;
 
 -- ============ 指導老師簽名（老師不需要帳號） ============
+CREATE TABLE mentors (                        -- 校內教師名錄（由人事系統同步）；學生只能從名錄選指導老師，不能自由填姓名
+  mentor_id    varchar(20) PRIMARY KEY,        -- 人事代號
+  name         text NOT NULL,
+  dept         text NOT NULL,
+  title        text,
+  school_email text NOT NULL,                  -- 簽名連結只寄到這裡
+  active       boolean NOT NULL DEFAULT true
+);
+
+-- 簽名的兩層保護：(1) 防事後竄改：content_sha256；(2) 防冒名：老師身分由校內信箱一次性驗證碼或校內 SSO 確認（verified_by）。
+-- 「當面簽名」沒有線上身分驗證，所以要標成 verified_by = 'in_person'，承辦可依規定要求改用連結簽名或抽查。
 CREATE TABLE signatures (
   signature_id   uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  item_id        uuid NOT NULL REFERENCES items ON DELETE CASCADE,
-  mentor_name    text NOT NULL,
+  item_id        uuid NOT NULL REFERENCES items ON DELETE RESTRICT,   -- 簽名是稽核證據，不隨項目刪除
+  mentor_id      varchar(20) NOT NULL REFERENCES mentors,
+  mentor_name    text NOT NULL,                -- 簽名當下的姓名快照
   mentor_title   text,
+  verified_by    text NOT NULL CHECK (verified_by IN ('email_otp', 'school_sso', 'in_person')),
   comment        text,
   image_key      text NOT NULL,               -- 手寫簽名 PNG（物件儲存）
   content_sha256 bytea NOT NULL,              -- 簽名當下內容的 SHA-256（RFC 8785 JSON 正規化後計算）
@@ -147,10 +166,11 @@ CREATE TABLE signatures (
 );
 CREATE UNIQUE INDEX one_active_signature ON signatures (item_id) WHERE revoked_at IS NULL;
 
-CREATE TABLE sign_links (                     -- 一次性簽名連結；只存 token 的雜湊
+CREATE TABLE sign_links (                     -- 一次性簽名連結；只存 token 的雜湊。連結由系統寄到老師的校內信箱，學生拿不到
   token_sha256 bytea PRIMARY KEY,
-  item_id      uuid NOT NULL REFERENCES items ON DELETE CASCADE,
-  mentor_email text,                          -- 選填：由系統寄送連結到老師學校信箱
+  item_id      uuid NOT NULL REFERENCES items ON DELETE RESTRICT,
+  mentor_id    varchar(20) NOT NULL REFERENCES mentors,
+  otp_sha256   bytea,                          -- 開啟連結後寄到同一信箱的驗證碼（雜湊）
   expires_at   timestamptz NOT NULL,
   used_at      timestamptz,
   created_at   timestamptz NOT NULL DEFAULT now()
@@ -215,15 +235,20 @@ CREATE TABLE payout_accounts (                -- 撥款帳戶顯示用快取：�
   verified_at date
 );
 
-CREATE TABLE batches (                        -- 每月撥款批次：draft → sent（送出納組）→ paid（入帳）
-  batch_id   uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  month      char(7) NOT NULL,                -- 2026-12
-  title      text NOT NULL,
-  status     text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'sent', 'paid')),
-  created_by varchar(20) REFERENCES staff,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  sent_at    timestamptz,
-  paid_at    date
+CREATE TABLE batches (                        -- 撥款批次（依出納組作業方式分批或期末一次）：draft →（最後確認）sent → paid
+  batch_id      uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  title         text NOT NULL,                -- 可自訂，例如「115-1 期末一次撥款」
+  month         char(7),                      -- 歸屬月份（選填，會計用），例如 2026-12
+  status        text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'sent', 'paid')),
+  created_by    varchar(20) REFERENCES staff,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  confirmed_by  varchar(20) REFERENCES staff, -- 最後確認者（勾選「已核對清冊」）
+  confirm_note  text,                         -- 給出納組的備註
+  confirm_count integer,                      -- 確認當下的筆數與合計，事後可比對
+  confirm_total integer,
+  sent_at       timestamptz,
+  paid_at       date,
+  CHECK (status = 'draft' OR (confirmed_by IS NOT NULL AND sent_at IS NOT NULL))
 );
 
 CREATE TABLE awards (                         -- 已核定的勵學金（本平台審核通過或外部單位匯入）
@@ -258,3 +283,5 @@ CREATE TABLE audit_log (                      -- 後台敏感動作（查看帳�
   at        timestamptz NOT NULL DEFAULT now(),
   ip        inet
 );
+CREATE RULE audit_log_no_update AS ON UPDATE TO audit_log DO INSTEAD NOTHING;
+CREATE RULE audit_log_no_delete AS ON DELETE TO audit_log DO INSTEAD NOTHING;

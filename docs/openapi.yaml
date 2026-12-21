@@ -118,14 +118,20 @@ paths:
       tags: [signature]
       summary: 清除簽名（LX.clearSign）；舊簽名標記 revoked_at 保留稽核
       responses: { '204': { description: OK } }
+  /mentors:
+    get:
+      tags: [signature]
+      summary: 查詢校內教師名錄（人事系統同步），讓學生選指導老師，不能自由填姓名
+      parameters: [ { name: q, in: query, schema: { type: string } } ]
+      responses: { '200': { description: '[{ mentorId, name, dept, title }]（不回傳信箱）' } }
   /items/{itemId}/sign-links:
     parameters: [ { $ref: '#/components/parameters/ItemId' } ]
     post:
       tags: [signature]
-      summary: 產生一次性簽名連結（LX.createSignLink），72 小時有效；可選擇由系統寄到老師的學校信箱
+      summary: 請指導老師簽名（LX.createSignLink）：系統把一次性連結寄到老師的校內信箱（72 小時有效），學生端只顯示「已寄出」，拿不到連結
       requestBody:
-        content: { application/json: { schema: { type: object, properties: { mentorEmail: { type: string, format: email } } } } }
-      responses: { '201': { description: '{ url, expiresAt }（token 只出現一次，資料庫只存雜湊）' } }
+        content: { application/json: { schema: { type: object, required: [mentorId], properties: { mentorId: { type: string, description: '從校內教師名錄選擇（GET /mentors?q=）' } } } } }
+      responses: { '201': { description: '{ sentTo: 遮罩後的信箱, expiresAt }（token 只存雜湊；示範版為了展示才把連結顯示給學生）' } }
   /sign/{token}:
     parameters:
       - { name: token, in: path, required: true, schema: { type: string, minLength: 24 } }
@@ -138,7 +144,7 @@ paths:
         '410': { description: 連結已失效或已使用 }
     post:
       tags: [signature]
-      summary: 老師送出簽名（LX.signByToken）；每個 IP 每分鐘最多 10 次
+      summary: 老師送出簽名（LX.signByToken）：先驗證寄到同一校內信箱的 6 位數驗證碼（或改走校內 SSO），再存簽名；每個 IP 每分鐘最多 10 次
       security: []
       requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/SignatureInput' } } } }
       responses: { '201': { description: 已簽名，連結作廢 }, '410': { description: 已失效 } }

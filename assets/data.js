@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  var KEY = 'lixue-demo-v7';
+  var KEY = 'lixue-demo-v8';
   var NOW = new Date('2026-12-03T10:30:00+08:00');   // 示範情境日期（截止前一週）
   var TERM = '115 學年度第 1 學期';
 
@@ -281,7 +281,14 @@
         months[m] = { logged: h, counted: c };
         counted += c;
       });
-      if (R.semCap && counted > R.semCap) { issues.push('已超過每學期上限 ' + R.semCap + ' 小時，超出部分不計入'); counted = R.semCap; }
+      if (R.semCap) {
+        var used = (def && def.semUsed) || 0, room = Math.max(0, R.semCap - used);
+        if (counted > room) {
+          issues.push(used ? '每學期上限 ' + R.semCap + ' 小時，前面的紀錄已認列 ' + used + ' 小時，這裡最多再認列 ' + room + ' 小時，超出部分不計入'
+            : '已超過每學期上限 ' + R.semCap + ' 小時，超出部分不計入');
+          counted = room;
+        }
+      }
     }
     var tier = null, amount = 0, T = PLAN_TYPES[type];
     if (T.tiers) T.tiers.forEach(function (t) { if (counted >= t[0]) tier = t; });
@@ -292,51 +299,53 @@
   }
 
   /* ---------- 送出前檢查：回傳還差什麼的清單（空陣列＝可以送出） ---------- */
-  function missing(item) {
+  /* 送出前檢查：回傳結構化的缺漏清單 [{key, kind, msg, row}]。key 是表單欄位代號（或 'log'、'files'、'sign'、'opens'），
+     kind 是 field／rows／file／log／sign／open；畫面依 key 捲到對應欄位，msg 直接顯示。前端即時提示與正式版後端驗證共用這一份規則。 */
+  function missingDetail(item) {
     var def = item.def, out = [];
-    if (def.opens && toDate(def.opens) > NOW) out.push(fmtDate(def.opens, true) + ' 起才開放繳交');
+    function add(key, kind, msg, extra) { out.push(Object.assign({ key: key, kind: kind, msg: msg }, extra || {})); }
+    if (def.opens && toDate(def.opens) > NOW) add('opens', 'open', fmtDate(def.opens, true) + ' 起才開放繳交');
     if (def.kind === 'form') {
       FORMS[def.form].forEach(function (f) {
         var v = (item.data || {})[f.key];
-        if (f.type === 'agree') { if (!v) out.push(f.need || '勾選同意聲明'); return; }
-        if (f.type === 'date' && v && v > isoDay(NOW)) { out.push('「' + f.label + '」不能晚於今天'); return; }
         if (f.type === 'note') return;
+        if (f.type === 'agree') { if (!v) add(f.key, 'field', f.need || '勾選同意聲明'); return; }
+        if (f.type === 'date' && v && v > isoDay(NOW)) { add(f.key, 'field', '「' + f.label + '」不能晚於今天'); return; }
         if (f.type === 'rows') {
           var ok = (v || []).filter(function (r) { return f.cols.every(function (c) { return String(r[c.key] || '').trim(); }); }).length;
-          if (ok < (f.min || 1)) out.push(f.label + '至少填完整 ' + f.min + ' 項（目前 ' + ok + ' 項）');
+          if (ok < (f.min || 1)) add(f.key, 'rows', f.label + '至少填完整 ' + f.min + ' 項（目前 ' + ok + ' 項）', { have: ok, need: f.min });
           return;
         }
         if (f.type === 'files') {
           var have = (item.files || []).map(function (x) { return x.slot; });
-          f.list.forEach(function (n) { if (have.indexOf(n) < 0) out.push('上傳「' + n + '」'); });
+          f.list.forEach(function (n) { if (have.indexOf(n) < 0) add(f.key, 'file', '上傳「' + n + '」', { slot: n }); });
           return;
         }
-        if (f.type === 'multi') { if (f.required && !(v || []).length) out.push('選擇' + f.label); return; }
-        if (f.required && !String(v || '').trim()) { out.push('填寫「' + f.label + '」'); return; }
-        if (f.min && String(v || '').trim() && countChars(v) < f.min) out.push('「' + f.label + '」至少 ' + f.min + ' 字（目前 ' + countChars(v) + ' 字）');
+        if (f.type === 'multi') { if (f.required && !(v || []).length) add(f.key, 'field', '選擇' + f.label); return; }
+        if (f.required && !String(v || '').trim()) { add(f.key, 'field', '填寫「' + f.label + '」'); return; }
+        if (f.min && String(v || '').trim() && countChars(v) < f.min) add(f.key, 'field', '「' + f.label + '」至少 ' + f.min + ' 字（目前 ' + countChars(v) + ' 字）');
       });
       if (def.after && (item.data || {}).testDate) {   // 期末重新施測：日期要晚於前一輪
         var prev = db.items.filter(function (i) { return i.planId === item.planId && i.key === def.after; })[0];
         var a = prev && (prev.data || {}).testDate;
-        if (a && item.data.testDate <= a) out.push('期末必須重新施測：測驗日期要晚於期初（' + fmtDate(a) + '）');
+        if (a && item.data.testDate <= a) add('testDate', 'field', '期末必須重新施測：測驗日期要晚於期初（' + fmtDate(a) + '）');
       }
     } else if (def.kind === 'log') {
-      if (!(item.log || []).length) out.push('至少登錄一筆學習紀錄');
+      if (!(item.log || []).length) add('log', 'log', '至少登錄一筆學習紀錄');
       var st = logStats(item.plan.type, item.log, def, item.plan.role);
-      var bad = Object.keys(st.rows).filter(function (id) { return st.rows[id].some(function (m) { return /字|說明|日期|時數為 0|不予認列/.test(m); }); }).length;
-      if (bad) out.push('有 ' + bad + ' 筆紀錄的內容字數、日期或時數不符規定');
+      var badIds = Object.keys(st.rows).filter(function (id) { return st.rows[id].some(function (m) { return /字|說明|日期|時數為 0|不予認列/.test(m); }); });
+      if (badIds.length) add('log', 'log', '有 ' + badIds.length + ' 筆紀錄的內容字數、日期或時數不符規定', { entryIds: badIds });
     } else if (def.kind === 'upload') {
-      if (!(item.files || []).length) out.push('至少上傳一個檔案');
-    } else if (def.kind === 'link') {
-      if (!(item.data || {}).done) out.push('勾選「我已完成」');
+      if (!(item.files || []).length) add('files', 'file', '至少上傳一個檔案');
     }
     if (def.sup && !out.length) {
       var ss = signStatus(item);
-      if (ss === 'none') out.push('請指導老師簽名（當面簽或傳簽名連結）');
-      else if (ss === 'stale') out.push('簽名後內容有修改，請指導老師重新簽名');
+      if (ss === 'none') add('sign', 'sign', '請指導老師簽名（當面簽或傳簽名連結）');
+      else if (ss === 'stale') add('sign', 'sign', '簽名後內容有修改，請指導老師重新簽名');
     }
     return out;
   }
+  function missing(item) { return missingDetail(item).map(function (m) { return m.msg; }); }
   function missingBeforeSign(item) { return missing(item).filter(function (m) { return !/簽名/.test(m); }); }
 
   /* ---------- 指導老師簽名（老師不用帳號：當面簽或簽名連結；簽名綁定內容雜湊，內容一改就失效） ---------- */
@@ -447,7 +456,7 @@
   }
 
   function seed() {
-    var db = { v: 7, students: STUDENTS, teachers: TEACHERS, plans: [], items: [], notices: [], reads: {}, dueOverrides: {}, awards: [], batches: [], accounts: {} };
+    var db = { v: 8, students: STUDENTS, teachers: TEACHERS, plans: [], items: [], notices: [], reads: {}, dueOverrides: {}, awards: [], batches: [], accounts: {} };
     function plan(sid, type, extra) {
       var p = Object.assign({ id: 'p' + (db.plans.length + 1), studentId: sid, type: type, role: null, category: null, topic: '' }, extra || {});
       if (p.supId) { var mt = MENTORS.filter(function (m) { return m.id === p.supId; })[0]; p.mentor = { name: mt.name, title: mt.title }; delete p.supId; }
@@ -527,7 +536,7 @@
     var lb = plan('s01', 'liberal');
     set(lb, 'app', 'approved', '2026-10-24T16:42', { data: appData('liberal') });
     var lbe = it(lb, 'eval'); lbe.state = 'draft';
-    lbe.data = { reflection: '這學期參加了九場博雅認證的活動，最一開始只是為了湊滿八堂，但參加到第三場「用聲音說故事」工作坊時，我發現自己很怕在陌生人面前講話，講到一半會一直看稿。之後我刻意選了兩場需要上台分享的社群課程，' };
+    lbe.data = { reflection: '這學期到目前參加了六場博雅認證的活動，還差兩場才滿八堂。最一開始只是為了湊滿堂數，但參加到第三場「用聲音說故事」工作坊時，我發現自己很怕在陌生人面前講話，講到一半會一直看稿。之後我刻意選了兩場需要上台分享的社群課程，' };
     set(lb, 'proof', 'submitted', '2026-12-02T23:08', { files: files(['博雅認證活動歷程證明_陳映潔.pdf']) });
     lbe.data.acts = actsRows(6);
     var uc = plan('s01', 'ucan');
@@ -570,7 +579,7 @@
         if (def.stage === '申請') {
           var dd = type === 'cross' ? '11-0' + (1 + n % 3) : type === 'peer' || type === 'common' ? '09-' + day : type === 'ucan' ? '10-0' + (1 + n % 6) : '10-' + (day + 1);
           set(p, def.key, prof === 'B' && type === 'ucan' ? 'todo' : 'approved', t(dd, 10 + n % 10), {
-            data: type === 'ucan' ? ucanData('2026-' + dd) : type === 'common' ? commonData(def.key, p) : def.kind === 'link' ? { done: true } : (type === 'peer' ? { role: p.role, partner: '（示範）', subject: p.topic, subjectTeacher: '（示範）', difficulty: '期中考前觀念不清楚，作業常卡在同一類題目，需要有人帶著把觀念重新整理一次。', method: ['解題'], plan: '每週兩次、每次兩小時，依授課進度先複習觀念再做題，月底整理錯題並做一次小測驗。', agree: true } : appData(type, p.topic, { category: p.category }, p.mentor)),
+            data: type === 'ucan' ? ucanData('2026-' + dd) : type === 'common' ? commonData(def.key, p) : (type === 'peer' ? { role: p.role, partner: '（示範）', subject: p.topic, subjectTeacher: '（示範）', difficulty: '期中考前觀念不清楚，作業常卡在同一類題目，需要有人帶著把觀念重新整理一次。', method: ['解題'], plan: '每週兩次、每次兩小時，依授課進度先複習觀念再做題，月底整理錯題並做一次小測驗。', agree: true } : appData(type, p.topic, { category: p.category }, p.mentor)),
             files: type === 'peer' ? ['本學期課表', '歷年成績單', '學生名次證明書'].map(function (s) { return files([s + '.pdf'], s)[0]; }) : type === 'ucan' ? ucanFiles('期初') : []
           });
           if (prof === 'B' && type === 'ucan') { x.state = 'todo'; x.thread = []; x.submittedAt = null; x.reviewedAt = null; x.data = {}; x.files = []; }
@@ -675,7 +684,7 @@
       { studentNo: 'S00090172', ref: 'career-2611-03', facet: '職涯輔導', title: '企業參訪：精密機械產業（11/20）', amount: 800, date: '2026-11-20' }
     ]);
     importCredits('學務處處本部', [
-      { studentNo: 'S00050317', ref: 'ws-115-1-d1', facet: '多元培訓工作坊', title: '多元培訓與服務學習增能工作坊（第一天）', amount: 5000, date: '2026-12-02' }
+      { studentNo: 'S00050317', ref: 'svc-115-1-1114', facet: '學務處活動', title: '服務學習增能講座（11/14）', amount: 1000, date: '2026-11-14' }
     ]);
   }
 
@@ -683,7 +692,7 @@
   var db = null, subs = [];
   function load() {
     try { db = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { db = null; }
-    if (!db || db.v !== 7) { db = seed(); seedAwards(db); save(true); }
+    if (!db || db.v !== 8) { db = seed(); seedAwards(db); save(true); }
     if (!db.activities) { db.activities = seedActivities(); db.saved = { s01: ['a2'] }; save(true); }   // v6 舊資料升級：補上活動
     return db;
   }
@@ -724,6 +733,16 @@
       var app = db.items.filter(function (i) { return i.planId === p.id && i.key === 'app'; })[0], ok = approvedDay(app);
       if (ok && ok > d.from) d = Object.assign({}, d, { from: ok, approvedFrom: ok });
       else if (app && !ok) d = Object.assign({}, d, { appPending: true });
+      var L = PLAN_TYPES[p.type].log;
+      if (L && L.semCap) {   // 組伴：同計畫前面的學習紀錄（已送出或已通過）先佔用學期上限
+        var order = ITEM_DEFS[p.type].map(function (o) { return o.key; }), me = order.indexOf(key), used = 0;
+        db.items.forEach(function (i) {
+          if (i.planId !== p.id || order.indexOf(i.key) >= me || (i.state !== 'submitted' && i.state !== 'approved')) return;
+          var dd = ITEM_DEFS[p.type].filter(function (o) { return o.key === i.key; })[0];
+          if (dd.kind === 'log') used += logStats(p.type, i.log, dd, p.role).counted;
+        });
+        if (used) d = Object.assign({}, d, { semUsed: used });
+      }
     }
     return d;
   }
@@ -749,13 +768,7 @@
   }
   function stateMeta(s) { return STATES[s] || STATES.todo; }
   function isLate(x) { return !!(x.submittedAt && toDate(x.submittedAt) > toDate(x.def.due)); }
-  function search(q) {
-    q = String(q || '').trim().toLowerCase();
-    if (!q) return [];
-    return db.students.filter(function (s) {
-      return (s.name + ' ' + s.no + ' ' + s.dept + ' ' + s.year + '年級').toLowerCase().indexOf(q) >= 0;
-    });
-  }
+
 
   /* ---------- 學生動作 ---------- */
   function touch(x) { x.updatedAt = nowIso(); }
@@ -1158,12 +1171,12 @@
     load: load, save: save, onChange: function (f) { subs.push(f); }, reset: reset,
     get db() { return db; }, student: student, teacher: teacher, plan: planById, item: item,
     plansOf: plansOf, itemsOfPlan: itemsOfPlan, itemsOfStudent: itemsOfStudent, allItems: allItems,
-    displayState: displayState, stateMeta: stateMeta, isLate: isLate, editable: editable, search: search,
+    displayState: displayState, stateMeta: stateMeta, isLate: isLate, editable: editable,
     saveDraft: saveDraft, submit: submit, withdraw: withdraw, addFile: addFile, removeFile: removeFile,
     upsertLog: upsertLog, removeLog: removeLog, comment: comment,
     approve: approve, returnItem: returnItem, payoutRows: payoutRows,
     contentHash: contentHash, signStatus: signStatus, signItem: signItem, clearSign: clearSign, createSignLink: createSignLink,
-    signRequest: signRequest, signByToken: signByToken, mentorOf: mentorOf, missingBeforeSign: missingBeforeSign,
+    signRequest: signRequest, signByToken: signByToken, mentorOf: mentorOf, missingBeforeSign: missingBeforeSign, missingDetail: missingDetail,
     syncAwards: syncAwards, awards: awards, awardsFor: awardsFor, awardStatus: awardStatus, setAwardAmount: setAwardAmount,
     batches: batches, batch: batch, batchTotal: batchTotal, checkBatch: checkBatch, createBatch: createBatch, markBatch: markBatch, removeFromBatch: removeFromBatch, deleteBatch: deleteBatch,
     importCredits: importCredits, accountOf: accountOf, SIS: SIS, fetchFromSIS: fetchFromSIS,

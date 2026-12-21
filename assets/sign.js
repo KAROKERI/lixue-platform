@@ -12,53 +12,7 @@
   var currentToken = '';
   var completedInfo = null; // { studentName, planName, itemTitle, signerName, at, img }
 
-  function svg(body) {
-    return '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + body + '</svg>';
-  }
-  var ICONS = {
-    check: svg('<polyline points="20 6 9 17 4 12"/>'),
-    sun: svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>'),
-    moon: svg('<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>')
-  };
-
-  /* ---------- 日夜主題切換 ---------- */
-  var mqDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
-  function isDarkTheme() {
-    var t = document.documentElement.getAttribute('data-theme');
-    if (t === 'dark') return true;
-    if (t === 'light') return false;
-    return !!(mqDark && mqDark.matches);
-  }
-  function renderThemeBtn() {
-    var dark = isDarkTheme();
-    var label = dark ? '切換為白天模式' : '切換為夜間模式';
-    return '<button type="button" class="theme-btn" data-act="toggle-theme" aria-label="' + label + '" title="' + label + '">' + (dark ? ICONS.sun : ICONS.moon) + '</button>';
-  }
-  function syncThemeUI() {
-    var dark = isDarkTheme();
-    var label = dark ? '切換為白天模式' : '切換為夜間模式';
-    var meta = document.getElementById('lx-theme-color');
-    if (meta) meta.setAttribute('content', dark ? '#0f1522' : '#f5f7fb');
-    var btns = document.querySelectorAll('[data-act="toggle-theme"]');
-    for (var i = 0; i < btns.length; i++) {
-      btns[i].innerHTML = dark ? ICONS.sun : ICONS.moon;
-      btns[i].setAttribute('aria-label', label);
-      btns[i].setAttribute('title', label);
-    }
-  }
-  function toggleTheme() {
-    var next = isDarkTheme() ? 'light' : 'dark';
-    document.documentElement.setAttribute('data-theme', next);
-    try { localStorage.setItem('lx-theme', next); } catch (e) { /* ignore */ }
-    syncThemeUI();
-  }
-  if (mqDark && mqDark.addEventListener) mqDark.addEventListener('change', syncThemeUI);
-  window.addEventListener('storage', function (e) {
-    if (e.key !== 'lx-theme') return;
-    if (e.newValue === 'light' || e.newValue === 'dark') document.documentElement.setAttribute('data-theme', e.newValue);
-    else document.documentElement.removeAttribute('data-theme');
-    syncThemeUI();
-  });
+  var CHECK_ICON = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
 
   function safeDecode(s) {
     try { return decodeURIComponent(s); } catch (e) { return ''; }
@@ -80,189 +34,10 @@
     if (bytes < 1024 * 1024) return Math.max(1, Math.round(bytes / 1024)) + ' KB';
     return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
   }
-  function shortDeviceDesc() {
-    var ua = String(navigator.userAgent || '');
-    var os = /iPad/i.test(ua) ? 'iPad'
-      : /iPhone/i.test(ua) ? 'iPhone'
-      : /Android/i.test(ua) ? 'Android'
-      : /Macintosh|Mac OS/i.test(ua) ? 'macOS'
-      : /Windows/i.test(ua) ? 'Windows'
-      : '裝置';
-    var br = /Edg\//i.test(ua) ? 'Edge'
-      : /Chrome\//i.test(ua) ? 'Chrome'
-      : /Safari\//i.test(ua) ? 'Safari'
-      : /Firefox\//i.test(ua) ? 'Firefox'
-      : '瀏覽器';
-    return os + ' / ' + br;
-  }
 
   function destroyPad() {
     if (padCtrl && typeof padCtrl.destroy === 'function') padCtrl.destroy();
     padCtrl = null;
-  }
-
-  function mountSignPad(canvas, onChange) {
-    if (!canvas) return null;
-    var ctx = canvas.getContext('2d');
-    var strokes = [];
-    var activePointerId = null;
-    var pendingStart = null;
-    var currentStroke = null;
-    var cssW = 320;
-    var cssH = 200;
-
-    function paintAll() {
-      ctx.save();
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      var dpr = Math.max(1, window.devicePixelRatio || 1);
-      ctx.scale(dpr, dpr);
-      ctx.strokeStyle = '#1b2b5e';
-      ctx.fillStyle = '#1b2b5e';
-      ctx.lineWidth = 2.5;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      for (var i = 0; i < strokes.length; i++) {
-        var pts = strokes[i];
-        if (!pts.length) continue;
-        if (pts.length === 1) {
-          ctx.beginPath();
-          ctx.arc(pts[0].x * cssW, pts[0].y * cssH, 1.4, 0, Math.PI * 2);
-          ctx.fill();
-        } else {
-          ctx.beginPath();
-          ctx.moveTo(pts[0].x * cssW, pts[0].y * cssH);
-          for (var j = 1; j < pts.length; j++) {
-            ctx.lineTo(pts[j].x * cssW, pts[j].y * cssH);
-          }
-          ctx.stroke();
-        }
-      }
-      ctx.restore();
-    }
-
-    function resize() {
-      if (document.hidden) return;
-      var rect = canvas.getBoundingClientRect();
-      var w = rect.width > 20 ? rect.width : (canvas.parentElement ? canvas.parentElement.clientWidth : 320);
-      var h = rect.height > 20 ? rect.height : 200;
-      cssW = Math.max(200, w);
-      cssH = Math.max(160, h);
-      var dpr = Math.max(1, window.devicePixelRatio || 1);
-      canvas.width = Math.round(cssW * dpr);
-      canvas.height = Math.round(cssH * dpr);
-      paintAll();
-    }
-
-    function ptFromEvent(e) {
-      var rect = canvas.getBoundingClientRect();
-      var w = rect.width || cssW || 1;
-      var h = rect.height || cssH || 1;
-      return {
-        x: Math.max(0, Math.min(1, (e.clientX - rect.left) / w)),
-        y: Math.max(0, Math.min(1, (e.clientY - rect.top) / h))
-      };
-    }
-
-    function onDown(e) {
-      if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
-      e.preventDefault();
-      if (activePointerId !== null) return;
-      activePointerId = e.pointerId;
-      try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-      pendingStart = ptFromEvent(e);
-      currentStroke = null;
-    }
-    function onMove(e) {
-      if (activePointerId === null || e.pointerId !== activePointerId) return;
-      e.preventDefault();
-      var pt = ptFromEvent(e);
-      if (!currentStroke) {
-        if (!pendingStart) return;
-        var sx = (pt.x - pendingStart.x) * cssW;
-        var sy = (pt.y - pendingStart.y) * cssH;
-        if (sx * sx + sy * sy < 4) return;
-        currentStroke = [pendingStart, pt];
-        strokes.push(currentStroke);
-        pendingStart = null;
-        paintAll();
-        if (onChange) onChange();
-        return;
-      }
-      var last = currentStroke[currentStroke.length - 1];
-      var dx = (pt.x - last.x) * cssW;
-      var dy = (pt.y - last.y) * cssH;
-      if (dx * dx + dy * dy < 1.5) return;
-      currentStroke.push(pt);
-      paintAll();
-    }
-    function onUp(e) {
-      if (activePointerId === null || e.pointerId !== activePointerId) return;
-      e.preventDefault();
-      try { canvas.releasePointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-      activePointerId = null;
-      pendingStart = null;
-      currentStroke = null;
-      if (onChange) onChange();
-    }
-    function onCancel(e) {
-      if (activePointerId === null || e.pointerId !== activePointerId) return;
-      try { canvas.releasePointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-      if (currentStroke && currentStroke.length <= 2) {
-        var idx = strokes.indexOf(currentStroke);
-        if (idx >= 0) strokes.splice(idx, 1);
-        paintAll();
-      }
-      activePointerId = null;
-      pendingStart = null;
-      currentStroke = null;
-      if (onChange) onChange();
-    }
-    function onVisibility() {
-      if (!document.hidden) resize();
-    }
-    function preventTouch(e) { e.preventDefault(); }
-
-    canvas.addEventListener('pointerdown', onDown);
-    canvas.addEventListener('pointermove', onMove);
-    canvas.addEventListener('pointerup', onUp);
-    canvas.addEventListener('pointercancel', onCancel);
-    canvas.addEventListener('touchstart', preventTouch, { passive: false });
-    canvas.addEventListener('touchmove', preventTouch, { passive: false });
-    window.addEventListener('resize', resize);
-    document.addEventListener('visibilitychange', onVisibility);
-
-    resize();
-    if (window.requestAnimationFrame) window.requestAnimationFrame(resize);
-
-    return {
-      resize: resize,
-      clear: function () {
-        strokes = [];
-        activePointerId = null;
-        pendingStart = null;
-        currentStroke = null;
-        paintAll();
-        if (onChange) onChange();
-      },
-      hasStroke: function () {
-        return strokes.length > 0;
-      },
-      toDataURL: function () {
-        return canvas.toDataURL('image/png');
-      },
-      destroy: function () {
-        canvas.removeEventListener('pointerdown', onDown);
-        canvas.removeEventListener('pointermove', onMove);
-        canvas.removeEventListener('pointerup', onUp);
-        canvas.removeEventListener('pointercancel', onCancel);
-        canvas.removeEventListener('touchstart', preventTouch);
-        canvas.removeEventListener('touchmove', preventTouch);
-        window.removeEventListener('resize', resize);
-        document.removeEventListener('visibilitychange', onVisibility);
-      }
-    };
   }
 
   function renderHeader() {
@@ -276,7 +51,7 @@
           '</span>' +
         '</div>' +
         '<div class="spacer"></div>' +
-        renderThemeBtn() +
+        (window.LXTheme ? LXTheme.buttonHtml() : '') +
       '</header>'
     );
   }
@@ -452,7 +227,7 @@
       '<main class="page">' +
         '<div class="card" style="text-align:center;padding:32px 20px;margin-top:12px">' +
           '<div style="width:48px;height:48px;margin:0 auto 14px;border-radius:50%;background:var(--ok-soft);color:var(--ok);display:grid;place-items:center">' +
-            ICONS.check +
+            CHECK_ICON +
           '</div>' +
           '<h1>已完成簽名，謝謝老師。</h1>' +
           '<p class="muted wrap" style="margin-top:8px">可以關閉這個頁面。</p>' +
@@ -581,7 +356,7 @@
       '</main>';
 
     var canvas = document.getElementById('sg-canvas');
-    padCtrl = mountSignPad(canvas, function () { updateFormState(item); });
+    padCtrl = window.LXSignPad ? LXSignPad.mount(canvas, { onChange: function () { updateFormState(item); } }) : null;
     updateFormState(item);
   }
 
@@ -589,11 +364,6 @@
     var el = e.target.closest('[data-act]');
     if (!el) return;
     var act = el.getAttribute('data-act');
-
-    if (act === 'toggle-theme') {
-      toggleTheme();
-      return;
-    }
 
     if (act === 'sign-clear-pad') {
       if (padCtrl) padCtrl.clear();
@@ -660,7 +430,7 @@
           title: title,
           comment: comment,
           img: imgData,
-          device: shortDeviceDesc()
+          device: window.LXSignPad ? LXSignPad.deviceDesc() : ''
         });
         if (res.ok) {
           var savedItem = LX.item(item.id);

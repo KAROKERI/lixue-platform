@@ -14,7 +14,7 @@
   function setSess(v) { memSess = v; try { if (v) sessionStorage.setItem(SKEY, v); else sessionStorage.removeItem(SKEY); } catch (e) { /* 隱私模式：只存在記憶體 */ } }
 
   var ui = { hplan: 'all', stQ: '', stPlan: 'all', stState: 'all', rType: 'practice', sq: '', sel: -1, sopen: false, done: null, quiet: false, shellFor: null,
-    stale: false, ime: false, lock: 0, lockAct: '', lastPath: null, focusMain: false, sheetBack: 0, fromPop: false, lastFocus: null, sheet: null,
+    ime: false, lock: 0, lockAct: '', lastPath: null, focusMain: false, sheetBack: 0, fromPop: false, lastFocus: null, sheet: null,
     paySel: {}, impRes: null, pastActOpen: false };
   var drafts = {};
   var TYPES = Object.keys(LX.PLAN_TYPES);
@@ -47,49 +47,10 @@
     search: ic('<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>'),
     check: ic('<path d="M20 6L9 17l-5-5"/>'),
     x: ic('<path d="M18 6L6 18M6 6l12 12"/>'),
-    ext: ic('<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>'),
-    sun: ic('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>'),
-    moon: ic('<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>')
+    ext: ic('<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>')
   };
 
-  /* ---------- 日夜主題切換與視覺插圖 ---------- */
-  var mqDark = mq('(prefers-color-scheme: dark)');
-  function isDarkTheme() {
-    var t = document.documentElement.getAttribute('data-theme');
-    if (t === 'dark') return true;
-    if (t === 'light') return false;
-    return !!(mqDark && mqDark.matches);
-  }
-  function themeBtnHtml() {
-    var dark = isDarkTheme();
-    var label = dark ? '切換為白天模式' : '切換為夜間模式';
-    return '<button type="button" class="theme-btn" data-act="toggle-theme" aria-label="' + label + '" title="' + label + '">' + (dark ? ICON.sun : ICON.moon) + '</button>';
-  }
-  function syncThemeUI() {
-    var dark = isDarkTheme();
-    var label = dark ? '切換為白天模式' : '切換為夜間模式';
-    var meta = document.getElementById('lx-theme-color');
-    if (meta) meta.setAttribute('content', dark ? '#0f1522' : '#f5f7fb');
-    var btns = document.querySelectorAll('[data-act="toggle-theme"]');
-    for (var i = 0; i < btns.length; i++) {
-      btns[i].innerHTML = dark ? ICON.sun : ICON.moon;
-      btns[i].setAttribute('aria-label', label);
-      btns[i].setAttribute('title', label);
-    }
-  }
-  function toggleTheme() {
-    var next = isDarkTheme() ? 'light' : 'dark';
-    document.documentElement.setAttribute('data-theme', next);
-    try { localStorage.setItem('lx-theme', next); } catch (e) { /* ignore */ }
-    syncThemeUI();
-  }
-  listen(mqDark, syncThemeUI);
-  window.addEventListener('storage', function (e) {
-    if (e.key !== 'lx-theme') return;
-    if (e.newValue === 'light' || e.newValue === 'dark') document.documentElement.setAttribute('data-theme', e.newValue);
-    else document.documentElement.removeAttribute('data-theme');
-    syncThemeUI();
-  });
+  /* ---------- 視覺插圖 ---------- */
 
   var LOGIN_ART_SVG =
     '<svg class="login-hero-art" viewBox="0 0 320 176" fill="none" aria-hidden="true">' +
@@ -212,10 +173,9 @@
   function bySub(a, b) { return ms(a.submittedAt) - ms(b.submittedAt); }
   function waitDays(x) { return x.submittedAt ? Math.max(0, -LX.daysLeft(x.submittedAt)) : 0; }
   function waitText(x) { var n = waitDays(x); return n ? '已等 ' + n + ' 天' : '今天送出'; }
-  function reasonLen(s) { return LX.countChars(s); }
-  function reasonOk(s) { return reasonLen(s) >= MIN_REASON; }
+  function reasonOk(s) { return LX.countChars(s) >= MIN_REASON; }
   function counterInfo(s, idleText) {
-    var n = reasonLen(s);
+    var n = LX.countChars(s);
     if (!n) return { cls: 'counter', text: idleText + '（至少 ' + MIN_REASON + ' 字）' };
     if (n < MIN_REASON) return { cls: 'counter short', text: '至少 ' + MIN_REASON + ' 字，目前 ' + n + ' 字' };
     return { cls: 'counter okc', text: n + ' 字' };
@@ -279,26 +239,21 @@
     var id = getSess(), t = id && LX.teacher(id);
     return t && t.kind === 'office' ? t : null;
   }
-  function isOffice() { return !!me(); }   // v5 起後台只有承辦一種角色
-  function canSee(x) { return !!(me() && x); }
-  function planList() { return LX.db.plans; }
-  function itemsAll() { return LX.allItems(); }
   function studentsList() {
     var ids = {};
-    planList().forEach(function (p) { ids[p.studentId] = 1; });
+    LX.db.plans.forEach(function (p) { ids[p.studentId] = 1; });
     (LX.db.awards || []).forEach(function (a) { ids[a.studentId] = 1; });
     return LX.db.students.filter(function (s) { return ids[s.id]; });
   }
-  function itemsOfStu(sid) { return LX.itemsOfStudent(sid); }
   function queue() {
-    return itemsAll().filter(function (x) { return x.state === 'submitted'; }).sort(bySub);
+    return LX.allItems().filter(function (x) { return x.state === 'submitted'; }).sort(bySub);
   }
   function unbatchedAwards() {
     return LX.awards().filter(function (a) { return !a.batchId; });
   }
 
   function summ(sid) {
-    var its = itemsOfStu(sid), r = { total: its.length, approved: 0, sub: 0, returned: 0, overdue: 0, todo: 0, unopen: 0, last: 0, types: [] };
+    var its = LX.itemsOfStudent(sid), r = { total: its.length, approved: 0, sub: 0, returned: 0, overdue: 0, todo: 0, unopen: 0, last: 0, types: [] };
     its.forEach(function (x) {
       var ds = LX.displayState(x), open = LX.isOpen(x);
       if (x.state === 'approved') r.approved++;
@@ -309,7 +264,7 @@
       else if (ds === 'todo' || ds === 'draft') r.todo++;
       [x.submittedAt, x.reviewedAt, x.updatedAt].forEach(function (v) { var m = ms(v); if (m > r.last) r.last = m; });
     });
-    planList().forEach(function (p) { if (p.studentId === sid && r.types.indexOf(p.type) < 0) r.types.push(p.type); });
+    LX.db.plans.forEach(function (p) { if (p.studentId === sid && r.types.indexOf(p.type) < 0) r.types.push(p.type); });
     return r;
   }
 
@@ -333,7 +288,7 @@
   /* ---------- 登入 ---------- */
   function loginHtml() {
     return '<div class="login">' +
-      '<div class="theme-corner">' + themeBtnHtml() + '</div>' +
+      '<div class="theme-corner">' + (window.LXTheme ? LXTheme.buttonHtml() : '') + '</div>' +
       '<div class="login-shell">' +
         '<section class="login-hero">' +
           '<div class="login-hero-top">' +
@@ -379,7 +334,7 @@
     if (!nw) {
       h += '<div class="spacer"></div><span class="demo-chip">示範日期 ' + esc(LX.fmtDate(LX.NOW)) + '</span><span class="muted" style="white-space:nowrap">勵學基金辦公室・' + esc(t.name) + '</span>';
     }
-    h += themeBtnHtml() + '<button type="button" class="btn ghost small" data-act="logout" style="min-height:44px">登出</button>';
+    h += (window.LXTheme ? LXTheme.buttonHtml() : '') + '<button type="button" class="btn ghost small" data-act="logout" style="min-height:44px">登出</button>';
     el.innerHTML = h;
     renderResults();
   }
@@ -430,7 +385,7 @@
   }
   function render() {
     var t = me();
-    ui.stale = false; hideStale();
+    hideStale();
     if (!t) { ui.shellFor = null; ui.lastPath = null; app.innerHTML = loginHtml(); document.title = '勵學基金 管理後台'; return; }
     var path = location.hash || '#/', same = path === ui.lastPath, fk = same ? focusKey(document.activeElement) : null;
     if (ui.shellFor !== t.id || !document.getElementById('main')) buildShell(t);
@@ -498,7 +453,7 @@
   }
 
   function homeOffice() {
-    var items = itemsAll();
+    var items = LX.allItems();
     var sub = items.filter(function (x) { return x.state === 'submitted'; }).sort(bySub);
     var ret = items.filter(function (x) { return x.state === 'returned'; }).sort(function (a, b) { return ms(a.reviewedAt) - ms(b.reviewedAt); });
     var over = items.filter(isOverdue).sort(function (a, b) { return ms(a.def.due) - ms(b.def.due); });
@@ -559,7 +514,7 @@
   function matchStudent(s, rawQ, sm) {
     var q = String(rawQ || '').trim().toLowerCase().replace(/\s+/g, ' ');
     if (!q) return true;
-    var types = (sm ? sm.types : planList().filter(function (p) { return p.studentId === s.id; }).map(function (p) { return p.type; }))
+    var types = (sm ? sm.types : LX.db.plans.filter(function (p) { return p.studentId === s.id; }).map(function (p) { return p.type; }))
       .map(function (k) { var T = LX.PLAN_TYPES[k]; return T ? T.name + ' ' + T.short : ''; });
     var g = ['', '大一', '大二', '大三', '大四'][s.year] || '';
     var hay = [s.name, s.no, s.dept, s.year + '年級', s.year + ' 年級', g].concat(types).join(' ').toLowerCase();
@@ -675,7 +630,7 @@
   function viewStudent(sid) {
     var s = LX.student(sid);
     if (!s) return { title: '找不到學生', html: msgPage('找不到這位學生', '請從名冊或搜尋重新選擇。', '#/students', '回學生名冊') };
-    var plans = planList().filter(function (p) { return p.studentId === sid; });
+    var plans = LX.db.plans.filter(function (p) { return p.studentId === sid; });
     var sm = summ(sid);
     var h = '<a class="crumb" href="#/students">' + ICON.back + '<span>學生名冊</span></a><h1>' + esc(s.name) + '</h1>' +
       '<p class="muted" style="margin-top:4px">' + esc(s.no) + '・' + esc(dy(s)) + '・<a href="mailto:' + esc(s.email) + '">' + esc(s.email) + '</a></p>';
@@ -839,9 +794,6 @@
     if (d.kind === 'upload') {
       return (x.files || []).length ? x.files.map(function (f) { return fileRow(f.name, fileKb(f), false, f); }).join('') : '<div>' + badge('danger', '未附檔案') + '</div>';
     }
-    if (d.kind === 'link') {
-      return '<div class="row" style="gap:10px">' + ((x.data || {}).done ? badge('ok', '學生已勾選完成') : badge('neutral', '尚未勾選')) + '</div>';
-    }
     return '';
   }
 
@@ -955,7 +907,7 @@
   function sideHtml(x) {
     var id = x.id, s = x.student, mt = LX.mentorOf(x.plan), h = '';
     // 1. 學生小卡
-    var others = itemsOfStu(s.id).filter(function (o) { return o.id !== id && o.state === 'submitted'; }).length;
+    var others = LX.itemsOfStudent(s.id).filter(function (o) { return o.id !== id && o.state === 'submitted'; }).length;
     h += '<div class="card"><a href="#/student/' + encodeURIComponent(s.id) + '" style="font-weight:700;font-size:18px;color:var(--ink)">' + esc(s.name) + '</a>' +
       '<div class="muted" style="margin-top:4px">' + esc(s.no) + '・' + esc(dy(s)) + '</div>' +
       (mt && mt.name ? '<div class="muted wrap" style="margin-top:4px">' + (x.plan.type === 'cross' ? '輔導老師：' : '指導老師：') + esc(mt.name) + (mt.title ? '（' + esc(mt.title) + '）' : '') + '</div>' : '') +
@@ -1637,7 +1589,7 @@
     box.innerHTML = list.length ? list.map(function (s, i) {
       return '<a class="list-row" role="option" id="sr' + i + '" aria-selected="' + (i === ui.sel) + '" href="#/student/' + encodeURIComponent(s.id) + '" style="' + (i === ui.sel ? 'background:var(--brand-soft);' : '') + (i ? 'border-top:1px solid var(--line)' : '') + '">' +
         '<div class="main"><div class="title">' + esc(s.name) + ' <span class="faint">' + esc(s.no) + '</span></div><div class="meta">' + esc(dy(s)) + '　' +
-        planList().filter(function (p) { return p.studentId === s.id; }).map(function (p) { return tag(p.type); }).join(' ') + '</div></div></a>';
+        LX.db.plans.filter(function (p) { return p.studentId === s.id; }).map(function (p) { return tag(p.type); }).join(' ') + '</div></div></a>';
     }).join('') : '<div class="empty">找不到符合的學生</div>';
     box.hidden = false;
     q.setAttribute('aria-expanded', 'true');
@@ -2302,7 +2254,7 @@
   function judge(kind, id) {
     if (locked('judge')) return;
     var t = me(), x = LX.item(id);
-    if (!t || !x || !canSee(x)) return;
+    if (!t || !x) return;
     if (kind === 'return' && !reasonOk(dv('j:' + id))) {
       toast('退回原因至少 ' + MIN_REASON + ' 字，請寫明需要修改的地方');
       var jt = document.getElementById('jtext'); if (jt) jt.focus();
@@ -2347,7 +2299,6 @@
   }
 
   var A = {
-    'toggle-theme': function () { toggleTheme(); },
     login: function (el) {
       setSess(el.getAttribute('data-id')); ui.shellFor = null;
       if (!location.hash || location.hash === '#') location.hash = '#/';
@@ -2418,12 +2369,12 @@
     preview: function (el) { openPreview(el.getAttribute('data-name'), el); },
     newNotice: function (el) { openNoticeSheet({ mode: 'new' }, el); },
     editNotice: function (el) {
-      if (!isOffice()) return;
+      if (!me()) return;
       var n = LX.notice(el.getAttribute('data-id'));
       if (n) openNoticeSheet({ mode: 'edit', notice: n }, el);
     },
     pinNotice: function (el) {
-      if (!isOffice()) return;
+      if (!me()) return;
       var n = LX.notice(el.getAttribute('data-id'));
       if (!n) return;
       var nextPin = !n.pinned;
@@ -2433,7 +2384,7 @@
       render();
     },
     delNotice: function (el) {
-      if (!isOffice() || locked('delNotice')) return;
+      if (!me() || locked('delNotice')) return;
       var n = LX.notice(el.getAttribute('data-id'));
       if (!n) return;
       if (!window.confirm('確定要刪除公告「' + n.title + '」嗎？刪除後無法復原。')) return;
@@ -2446,7 +2397,7 @@
     },
     newActivity: function (el) { openActivitySheet(el); },
     delActivity: function (el) {
-      if (!isOffice() || locked('delActivity')) return;
+      if (!me() || locked('delActivity')) return;
       var o = LX.activity(el.getAttribute('data-id'));
       if (!o) { toast('找不到這場活動，畫面已更新'); render(); return; }
       if (!window.confirm('確定要刪除活動「' + o.title + '」嗎？刪除後無法復原。')) return;
@@ -2461,7 +2412,7 @@
     remind: function (el) { openRemindSheet(el.getAttribute('data-type'), el.getAttribute('data-key'), el); },
     extend: function (el) { openExtendSheet(el.getAttribute('data-type'), el.getAttribute('data-key'), el); },
     cleardue: function (el) {
-      if (!isOffice() || locked('cleardue')) return;
+      if (!me() || locked('cleardue')) return;
       var type = el.getAttribute('data-type'), key = el.getAttribute('data-key');
       var info = LX.dueInfo(type, key), T = LX.PLAN_TYPES[type];
       if (!info || !T || !info.extended) return;
@@ -2735,8 +2686,7 @@
     var t = me();
     if (!t) { render(); return; }
     if (typing() || ui.ime || ui.sopen || (dlg && dlg.open)) {
-      ui.stale = true;
-      renderNav(t);
+      renderNav();
       showStale();
       return;
     }

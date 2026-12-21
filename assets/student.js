@@ -29,7 +29,6 @@
     back: svg('<path d="M15 18l-6-6 6-6"/>'),
     chev: svg('<path d="M9 18l6-6-6-6"/>'),
     upload: svg('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>'),
-    check: svg('<polyline points="20 6 9 17 4 12"/>'),
     close: svg('<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>'),
     edit: svg('<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>'),
     trash: svg('<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>'),
@@ -41,49 +40,10 @@
     share: svg('<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>'),
     calendar: svg('<rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>'),
     bookmark: svg('<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>'),
-    bookmarkFill: svg('<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" fill="currentColor"/>'),
-    sun: svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>'),
-    moon: svg('<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>')
+    bookmarkFill: svg('<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" fill="currentColor"/>')
   };
 
-  /* ---------- 日夜主題切換與內嵌幾何插圖 ---------- */
-  var mqDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
-  function isDarkTheme() {
-    var t = document.documentElement.getAttribute('data-theme');
-    if (t === 'dark') return true;
-    if (t === 'light') return false;
-    return !!(mqDark && mqDark.matches);
-  }
-  function renderThemeBtn() {
-    var dark = isDarkTheme();
-    var label = dark ? '切換為白天模式' : '切換為夜間模式';
-    return '<button type="button" class="theme-btn" data-act="toggle-theme" aria-label="' + label + '" title="' + label + '">' + (dark ? ICONS.sun : ICONS.moon) + '</button>';
-  }
-  function syncThemeUI() {
-    var dark = isDarkTheme();
-    var label = dark ? '切換為白天模式' : '切換為夜間模式';
-    var meta = document.getElementById('lx-theme-color');
-    if (meta) meta.setAttribute('content', dark ? '#0f1522' : '#f5f7fb');
-    var btns = document.querySelectorAll('[data-act="toggle-theme"]');
-    for (var i = 0; i < btns.length; i++) {
-      btns[i].innerHTML = dark ? ICONS.sun : ICONS.moon;
-      btns[i].setAttribute('aria-label', label);
-      btns[i].setAttribute('title', label);
-    }
-  }
-  function toggleTheme() {
-    var next = isDarkTheme() ? 'light' : 'dark';
-    document.documentElement.setAttribute('data-theme', next);
-    try { localStorage.setItem('lx-theme', next); } catch (e) { /* ignore */ }
-    syncThemeUI();
-  }
-  if (mqDark && mqDark.addEventListener) mqDark.addEventListener('change', syncThemeUI);
-  window.addEventListener('storage', function (e) {
-    if (e.key !== 'lx-theme') return;
-    if (e.newValue === 'light' || e.newValue === 'dark') document.documentElement.setAttribute('data-theme', e.newValue);
-    else document.documentElement.removeAttribute('data-theme');
-    syncThemeUI();
-  });
+  /* ---------- 內嵌幾何插圖 ---------- */
 
   var HERO_ART_SVG =
     '<svg class="hero-art" viewBox="0 0 160 120" fill="none" aria-hidden="true">' +
@@ -198,27 +158,9 @@
     name = String(name || '');
     return name ? name.slice(-1) : '學';
   }
-  function mentorObj(plan) {
-    return plan ? LX.mentorOf(plan) : null;
-  }
   function mentorLabel(plan) {
-    var m = mentorObj(plan);
+    var m = plan ? LX.mentorOf(plan) : null;
     return m && m.name ? (m.name + ' 老師') : '指導老師';
-  }
-  function shortDeviceDesc() {
-    var ua = String(navigator.userAgent || '');
-    var os = /iPad/i.test(ua) ? 'iPad'
-      : /iPhone/i.test(ua) ? 'iPhone'
-      : /Android/i.test(ua) ? 'Android'
-      : /Macintosh|Mac OS/i.test(ua) ? 'macOS'
-      : /Windows/i.test(ua) ? 'Windows'
-      : '裝置';
-    var br = /Edg\//i.test(ua) ? 'Edge'
-      : /Chrome\//i.test(ua) ? 'Chrome'
-      : /Safari\//i.test(ua) ? 'Safari'
-      : /Firefox\//i.test(ua) ? 'Firefox'
-      : '瀏覽器';
-    return os + ' / ' + br;
   }
   function awardTone(award) {
     if (award.planId) {
@@ -317,7 +259,7 @@
   }
   function planSummarySub(plan) {
     var pt = LX.PLAN_TYPES[plan.type];
-    var mt = mentorObj(plan);
+    var mt = LX.mentorOf(plan);
     if (mt && mt.name) return '指導老師 ' + mt.name;
     if (plan.type === 'peer') {
       return '身分 ' + (plan.role || '—') + (plan.topic ? '・' + plan.topic : '');
@@ -511,7 +453,7 @@
     return null;
   }
   function renderMeter(type, counted, itemDef) {
-    var cfg = meterConfig(type, itemDef, counted);
+    var cfg = meterConfig(type, itemDef);
     if (!cfg) return '';
     var pct = Math.min(100, Math.max(0, (counted / cfg.max) * 100));
     var ticksHtml = cfg.ticks.map(function (t) {
@@ -610,7 +552,7 @@
     document.title = '登入｜東海大學 勵學基金平台';
     return (
       '<main class="login">' +
-        '<div class="theme-corner">' + renderThemeBtn() + '</div>' +
+        '<div class="theme-corner">' + (window.LXTheme ? LXTheme.buttonHtml() : '') + '</div>' +
         '<div class="login-shell">' +
           '<section class="login-hero">' +
             '<div class="login-hero-top">' +
@@ -684,7 +626,7 @@
             ICONS.bell + unreadBadge +
           '</a>' +
           '<a class="btn ghost small" href="#/help" data-nav="fresh"' + (onHelp ? ' aria-current="page"' : '') + ' style="' + (onHelp ? activeStyle : '') + 'min-height:44px;padding:0 5px;font-size:13px">說明</a>' +
-          renderThemeBtn() +
+          (window.LXTheme ? LXTheme.buttonHtml() : '') +
           '<button type="button" class="btn ghost small" data-act="logout" style="min-height:44px;padding:0 5px;font-size:13px">登出</button>' +
         '</div>';
     } else {
@@ -697,7 +639,7 @@
             ICONS.bell + '<span>公告</span>' + unreadBadge +
           '</a>' +
           '<a class="btn ghost small" href="#/help" data-nav="fresh"' + (onHelp ? ' aria-current="page"' : '') + ' style="' + (onHelp ? activeStyle : '') + 'min-height:44px;padding:0 10px">說明</a>' +
-          renderThemeBtn() +
+          (window.LXTheme ? LXTheme.buttonHtml() : '') +
           '<span class="avatar" title="' + LX.esc(stu.name) + '">' + LX.esc(lastChar(stu.name)) + '</span>' +
           '<button type="button" class="btn ghost small" data-act="logout" style="min-height:44px">登出</button>' +
         '</div>';
@@ -1111,7 +1053,7 @@
     document.title = pt.name + '｜勵學基金';
 
     var detailLines = [];
-    var mt = mentorObj(plan);
+    var mt = LX.mentorOf(plan);
     if (mt && mt.name) detailLines.push('指導老師：' + mt.name + (mt.title ? '（' + mt.title + '）' : ''));
     if (plan.type === 'peer' && (plan.role || plan.topic)) {
       detailLines.push('組伴身分：' + (plan.role || '—') + (plan.topic ? '・科目：' + plan.topic : ''));
@@ -2674,27 +2616,6 @@
     );
   }
 
-  function renderLinkContent(item, canEdit) {
-    var done = !!(item.data && item.data.done);
-    return (
-      '<div class="card" style="margin-top:16px">' +
-        '<p class="wrap">' + LX.esc(item.def.hint || '') + '</p>' +
-        '<div style="margin-top:14px">' +
-          '<a class="btn" href="' + LX.esc(item.def.url || '#') + '" target="_blank" rel="noopener">' +
-            '<span>前往填寫（另開新頁）</span>' + ICONS.ext +
-          '</a>' +
-        '</div>' +
-        (canEdit
-          ? '<label class="check" style="margin-top:12px">' +
-              '<input type="checkbox" id="lx-link-done" data-act="toggle-link-done"' + (done ? ' checked' : '') + '>' +
-              '<span>我已完成線上學習輔導單與 UCAN 測驗</span>' +
-            '</label>' +
-            '<div class="lx-field-err" data-err-for="done"></div>'
-          : '<div class="readonly-value" style="margin-top:14px">' + (done ? '已完成線上學習輔導單與 UCAN 測驗' : '尚未勾選完成') + '</div>') +
-      '</div>'
-    );
-  }
-
   /* ---------- 指導老師簽名區塊與內容摘要 ---------- */
   function renderSignDisplay(sign, isStale) {
     if (!sign) return '';
@@ -2735,20 +2656,13 @@
       );
     }
 
-    var preTargets = getMissingTargets(item, null).filter(function (t) { return t.kind !== 'sign'; });
+    var preTargets = getMissingDetail(item, null).filter(function (m) { return m.kind !== 'sign'; });
     var disabledAttr = preTargets.length ? ' disabled' : '';
     var preMissHtml = preTargets.length
       ? '<div class="callout warn" style="margin-top:12px">' +
           '<div style="font-weight:600">請先補齊以下內容，再請老師簽名：</div>' +
           '<div style="display:flex;flex-direction:column;gap:6px;margin-top:8px">' +
-            preTargets.map(function (t) {
-              return (
-                '<button type="button" class="list-row" data-act="jump-missing" data-mkind="' + LX.esc(t.kind) + '" data-mkey="' + LX.esc(t.key || '') + '" data-mslot="' + (t.slotIdx != null ? t.slotIdx : '') + '" style="min-height:44px;padding:8px 10px;border-radius:var(--r-sm);background:var(--surface);border:1px solid var(--line);font-size:14px">' +
-                  '<span class="main wrap" style="font-weight:500">' + LX.esc(t.text) + '</span>' +
-                  '<span class="chev">' + ICONS.chev + '</span>' +
-                '</button>'
-              );
-            }).join('') +
+            renderMissingButtons(preTargets) +
           '</div>' +
         '</div>'
       : '';
@@ -2826,14 +2740,7 @@
     var wrap = document.getElementById('lx-sign-section');
     if (!wrap || !item || !item.def || !item.def.sup) return;
     var canEdit = LX.editable(item);
-    var probe = dataOverride
-      ? {
-          id: item.id, planId: item.planId, key: item.key, state: item.state,
-          def: item.def, plan: item.plan, student: item.student,
-          data: dataOverride, files: item.files, log: item.log,
-          sign: item.sign, signReq: item.signReq
-        }
-      : item;
+    var probe = buildProbeItem(item, dataOverride);
     var sig = signSectionSig(probe, canEdit);
     var prevSign = lastRenderedSignStatus;
     var nextSign = LX.signStatus(probe);
@@ -3062,102 +2969,104 @@
     return '還差：' + miss[0] + (miss.length > 1 ? ' 等 ' + miss.length + ' 項' : '');
   }
 
-  function getMissingTargets(item, dataOverride) {
-    var probe = dataOverride
-      ? {
-          id: item.id, planId: item.planId, key: item.key, state: item.state,
-          def: item.def, plan: item.plan, student: item.student,
-          data: dataOverride, files: item.files, log: item.log,
-          sign: item.sign, signReq: item.signReq
-        }
-      : item;
-    var def = probe.def;
-    var out = [];
-    if (!LX.isOpen(probe)) return out;
-    if (def.kind === 'form') {
-      var fields = LX.FORMS[def.form] || [];
-      var data = probe.data || {};
-      var todayIso = LX.isoDay(LX.NOW);
-      fields.forEach(function (f) {
-        var v = data[f.key];
-        if (f.type === 'note') return;
-        if (f.type === 'agree') {
-          if (!v) out.push({ text: f.need || '勾選同意聲明', kind: 'field', key: f.key });
-          return;
-        }
-        if (f.type === 'date' && v && v > todayIso) {
-          out.push({ text: '「' + f.label + '」不能晚於今天', kind: 'field', key: f.key });
-          return;
-        }
-        if (f.type === 'rows') {
-          var ok = (v || []).filter(function (r) {
-            return f.cols.every(function (c) { return String((r && r[c.key]) || '').trim(); });
-          }).length;
-          if (ok < (f.min || 1)) {
-            out.push({ text: f.label + '至少填完整 ' + f.min + ' 項（目前 ' + ok + ' 項）', kind: 'rows', key: f.key });
-          }
-          return;
-        }
-        if (f.type === 'files') {
-          var have = (probe.files || []).map(function (x) { return x.slot; });
-          (f.list || []).forEach(function (n, sIdx) {
-            if (have.indexOf(n) < 0) out.push({ text: '上傳「' + n + '」', kind: 'slot', key: f.key, slotIdx: sIdx });
-          });
-          return;
-        }
-        if (f.type === 'multi') {
-          if (f.required && !(v || []).length) out.push({ text: '選擇' + f.label, kind: 'multi', key: f.key });
-          return;
-        }
-        if (f.required && !String(v || '').trim()) {
-          out.push({ text: '填寫「' + f.label + '」', kind: 'field', key: f.key });
-          return;
-        }
-        if (f.min && String(v || '').trim() && LX.countChars(v) < f.min) {
-          out.push({ text: '「' + f.label + '」至少 ' + f.min + ' 字（目前 ' + LX.countChars(v) + ' 字）', kind: 'field', key: f.key });
-        }
-      });
-      if (def.after && data.testDate) {
-        var prevIt = LX.item(probe.planId + '-' + def.after);
-        var prevD = prevIt && prevIt.data && prevIt.data.testDate;
-        if (prevD && data.testDate <= prevD) {
-          out.push({ text: '期末必須重新施測：測驗日期要晚於期初（' + LX.fmtDate(prevD) + '）', kind: 'field', key: 'testDate' });
-        }
-      }
-    } else if (def.kind === 'log') {
-      if (!(probe.log || []).length) {
-        out.push({ text: '至少登錄一筆學習紀錄', kind: 'add-log' });
-      }
-      var st = LX.logStats(probe.plan.type, probe.log, def, probe.plan.role);
-      var bad = Object.keys(st.rows).filter(function (id) {
-        return st.rows[id].some(function (m) { return /字|說明|日期|時數為 0|不予認列/.test(m); });
-      }).length;
-      if (bad) {
-        out.push({ text: '有 ' + bad + ' 筆紀錄的內容字數、日期或時數不符規定', kind: 'log-flagged' });
-      }
-    } else if (def.kind === 'upload') {
-      if (!(probe.files || []).length) out.push({ text: '至少上傳一個檔案', kind: 'upload' });
-    } else if (def.kind === 'link') {
-      if (!(probe.data || {}).done) out.push({ text: '勾選「我已完成」', kind: 'link' });
+  function buildProbeItem(item, dataOverride) {
+    if (!dataOverride) return item;
+    return {
+      id: item.id, planId: item.planId, key: item.key, state: item.state,
+      def: item.def, plan: item.plan, student: item.student,
+      data: dataOverride, files: item.files, log: item.log,
+      sign: item.sign, signReq: item.signReq
+    };
+  }
+
+  function getMissingDetail(item, dataOverride) {
+    var probe = buildProbeItem(item, dataOverride);
+    if (!LX.isOpen(probe)) return [];
+    return LX.missingDetail(probe).filter(function (m) { return m.kind !== 'open'; });
+  }
+
+  function renderMissingButtons(list) {
+    return list.map(function (m) {
+      var entryAttr = m.entryIds && m.entryIds.length ? (' data-mentry="' + LX.esc(m.entryIds[0]) + '"') : '';
+      return (
+        '<button type="button" class="list-row" data-act="jump-missing"' +
+          ' data-mkind="' + LX.esc(m.kind) + '"' +
+          ' data-mkey="' + LX.esc(m.key || '') + '"' +
+          ' data-mslot="' + LX.esc(m.slot || '') + '"' +
+          entryAttr +
+          ' style="min-height:44px;padding:8px 10px;border-radius:var(--r-sm);background:var(--surface);border:1px solid var(--line);font-size:14px">' +
+          '<span class="main wrap" style="font-weight:500">' + LX.esc(m.msg) + '</span>' +
+          '<span class="chev">' + ICONS.chev + '</span>' +
+        '</button>'
+      );
+    }).join('');
+  }
+
+  function findSlotRow(formEl, slotName) {
+    if (!formEl || !slotName) return null;
+    var rows = formEl.querySelectorAll('[data-slot-row][data-slot-name]');
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].getAttribute('data-slot-name') === slotName) return rows[i];
     }
-    if (def.sup && !out.length) {
-      var ss = LX.signStatus(probe);
-      if (ss === 'none') out.push({ text: '請指導老師簽名（當面簽或傳簽名連結）', kind: 'sign' });
-      else if (ss === 'stale') out.push({ text: '簽名後內容有修改，請指導老師重新簽名', kind: 'sign' });
+    return null;
+  }
+
+  function resolveMissingTarget(item, kind, key, slot, entryId) {
+    var formEl = document.getElementById('lx-form');
+    if (kind === 'field' && formEl && key) {
+      return formEl.querySelector('[name="' + key + '"]') ||
+        formEl.querySelector('[data-multi="' + key + '"] .chipbtn');
     }
-    return out;
+    if (kind === 'rows' && formEl && key) {
+      var ctrls = formEl.querySelectorAll('[data-rows-list="' + key + '"] [data-row-col]');
+      for (var i = 0; i < ctrls.length; i++) {
+        if (!String(ctrls[i].value || '').trim()) return ctrls[i];
+      }
+      return ctrls.length ? ctrls[0] : null;
+    }
+    if (kind === 'file') {
+      if (slot && formEl) {
+        var row = findSlotRow(formEl, slot);
+        if (row) {
+          return row.querySelector('[data-act="sis-fetch"]') ||
+            row.querySelector('[data-act="pick-slot-file"]') ||
+            row;
+        }
+      }
+      return document.getElementById('lx-dropzone');
+    }
+    if (kind === 'log') {
+      if (entryId || (item.log && item.log.length)) {
+        if (logViewState.query || logViewState.month) {
+          logViewState.query = '';
+          logViewState.month = '';
+          var sInp = document.getElementById('lx-log-search');
+          if (sInp) sInp.value = '';
+          updateLogListLive(item);
+        }
+        return (entryId && pageEl.querySelector('[data-act="edit-log"][data-entry="' + entryId + '"]')) ||
+          pageEl.querySelector('.entry.flagged [data-act="edit-log"]') ||
+          pageEl.querySelector('.entry.flagged');
+      }
+      return pageEl.querySelector('[data-act="add-log"]');
+    }
+    if (kind === 'sign') {
+      return pageEl.querySelector('#lx-sign-section [data-act="open-sign-inperson"]') ||
+        document.getElementById('lx-sign-section');
+    }
+    return null;
   }
 
   function missingCardSig(item, canEdit) {
     if (!canEdit || !LX.isOpen(item)) return 'off';
-    var list = getMissingTargets(item, null);
+    var list = getMissingDetail(item, null);
     if (!list.length) return 'ok';
-    return list.map(function (t) { return t.kind + ':' + (t.key || '') + ':' + (t.slotIdx != null ? t.slotIdx : '') + ':' + t.text; }).join('|');
+    return list.map(function (m) { return m.kind + ':' + (m.key || '') + ':' + (m.slot || '') + ':' + m.msg; }).join('|');
   }
 
   function renderMissingCardInner(item, canEdit) {
     if (!canEdit || !LX.isOpen(item)) return '';
-    var list = getMissingTargets(item, null);
+    var list = getMissingDetail(item, null);
     if (!list.length) {
       return '<div class="callout ok wrap" style="margin-top:14px;padding:10px 14px;font-size:14px">所有必填項目都已完成，可以按下方「' + LX.esc(item.state === 'returned' ? '重新送出' : '送出') + '」。</div>';
     }
@@ -3165,14 +3074,7 @@
       '<div class="callout warn" style="margin-top:14px;padding:12px 14px">' +
         '<div style="font-weight:600;font-size:14px">送出前還缺 ' + list.length + ' 項（點項目跳到對應欄位）</div>' +
         '<div style="display:flex;flex-direction:column;gap:6px;margin-top:8px">' +
-          list.map(function (t) {
-            return (
-              '<button type="button" class="list-row" data-act="jump-missing" data-mkind="' + LX.esc(t.kind) + '" data-mkey="' + LX.esc(t.key || '') + '" data-mslot="' + (t.slotIdx != null ? t.slotIdx : '') + '" style="min-height:44px;padding:8px 10px;border-radius:var(--r-sm);background:var(--surface);border:1px solid var(--line);font-size:14px">' +
-                '<span class="main wrap" style="font-weight:500">' + LX.esc(t.text) + '</span>' +
-                '<span class="chev">' + ICONS.chev + '</span>' +
-              '</button>'
-            );
-          }).join('') +
+          renderMissingButtons(list) +
         '</div>' +
       '</div>'
     );
@@ -3182,55 +3084,15 @@
     var wrap = document.getElementById('lx-missing-card');
     if (!wrap || !item) return;
     var canEdit = LX.editable(item);
-    var probe = dataOverride
-      ? {
-          id: item.id, planId: item.planId, key: item.key, state: item.state,
-          def: item.def, plan: item.plan, student: item.student,
-          data: dataOverride, files: item.files, log: item.log,
-          sign: item.sign, signReq: item.signReq
-        }
-      : item;
+    var probe = buildProbeItem(item, dataOverride);
     var sig = missingCardSig(probe, canEdit);
     if (wrap.getAttribute('data-miss-sig') === sig) return;
     wrap.setAttribute('data-miss-sig', sig);
     wrap.innerHTML = renderMissingCardInner(probe, canEdit);
   }
 
-  function jumpToMissingTarget(item, kind, key, slotIdx) {
-    var target = null;
-    var formEl = document.getElementById('lx-form');
-    if (kind === 'field' && formEl && key) {
-      target = formEl.querySelector('[name="' + key + '"]');
-    } else if (kind === 'rows' && formEl && key) {
-      var ctrls = formEl.querySelectorAll('[data-rows-list="' + key + '"] [data-row-col]');
-      for (var i = 0; i < ctrls.length; i++) {
-        if (!String(ctrls[i].value || '').trim()) { target = ctrls[i]; break; }
-      }
-      if (!target && ctrls.length) target = ctrls[0];
-    } else if (kind === 'slot' && formEl && slotIdx !== '') {
-      target = formEl.querySelector('[data-act="sis-fetch"][data-slot-idx="' + slotIdx + '"]') ||
-        formEl.querySelector('[data-act="pick-slot-file"][data-slot-idx="' + slotIdx + '"]') ||
-        formEl.querySelector('[data-slot-row="' + slotIdx + '"]');
-    } else if (kind === 'multi' && formEl && key) {
-      target = formEl.querySelector('[data-multi="' + key + '"] .chipbtn');
-    } else if (kind === 'add-log') {
-      target = pageEl.querySelector('[data-act="add-log"]');
-    } else if (kind === 'log-flagged') {
-      if (logViewState.query || logViewState.month) {
-        logViewState.query = '';
-        logViewState.month = '';
-        var sInp = document.getElementById('lx-log-search');
-        if (sInp) sInp.value = '';
-        updateLogListLive(item);
-      }
-      target = pageEl.querySelector('.entry.flagged [data-act="edit-log"]') || pageEl.querySelector('.entry.flagged');
-    } else if (kind === 'upload') {
-      target = document.getElementById('lx-dropzone');
-    } else if (kind === 'link') {
-      target = document.getElementById('lx-link-done');
-    } else if (kind === 'sign') {
-      target = pageEl.querySelector('#lx-sign-section [data-act="open-sign-inperson"]') || document.getElementById('lx-sign-section');
-    }
+  function jumpToMissingTarget(item, kind, key, slot, entryId) {
+    var target = resolveMissingTarget(item, kind, key, slot, entryId);
     if (target) scrollAndFocus(target);
   }
 
@@ -3298,7 +3160,6 @@
     if (item.def.kind === 'form') bodyHtml = renderFormContent(item, canEdit);
     else if (item.def.kind === 'log') bodyHtml = renderLogContent(item, canEdit);
     else if (item.def.kind === 'upload') bodyHtml = renderUploadContent(item, canEdit);
-    else if (item.def.kind === 'link') bodyHtml = renderLinkContent(item, canEdit);
 
     var signHtml = item.def.sup
       ? '<div id="lx-sign-section" data-sign-sig="' + LX.esc(signSectionSig(item, canEdit)) + '">' + renderSignSectionInner(item, canEdit) + '</div>'
@@ -3383,135 +3244,66 @@
   }
   function validateAndFocusMissing(item) {
     clearAllFieldErrors();
+    var details = LX.missingDetail(item);
+    if (!details.length) return true;
+    var formEl = document.getElementById('lx-form');
     var firstTarget = null;
-    var miss = LX.missing(item);
-    if (!miss.length) return true;
 
-    if (item.def.kind === 'form') {
-      var formEl = document.getElementById('lx-form');
-      var fields = LX.FORMS[item.def.form] || [];
-      var data = item.data || {};
-      fields.forEach(function (f) {
-        var v = data[f.key];
-        var errBox = formEl ? formEl.querySelector('[data-err-for="' + f.key + '"]') : null;
-        if (f.type === 'note') return;
-
-        if (f.type === 'agree') {
-          if (!v) {
-            var cb = formEl ? formEl.querySelector('input[type="checkbox"][name="' + f.key + '"]') : null;
-            setFieldError(errBox, '請先' + (f.need || '勾選同意聲明'), cb);
-            if (!firstTarget) firstTarget = cb;
-          }
-          return;
+    details.forEach(function (m) {
+      var target = null;
+      if (m.kind === 'field' && formEl && m.key) {
+        var errBox = formEl.querySelector('[data-err-for="' + m.key + '"]');
+        var inp = formEl.querySelector('[name="' + m.key + '"]');
+        if (inp) {
+          setFieldError(errBox, m.msg, inp);
+          target = inp;
+        } else {
+          setFieldError(errBox, m.msg, null);
+          target = formEl.querySelector('[data-multi="' + m.key + '"] .chipbtn');
         }
-        if (f.type === 'rows') {
-          var rows = Array.isArray(v) ? v : [];
-          var ok = rows.filter(function (r) {
-            return f.cols.every(function (c) { return String((r && r[c.key]) || '').trim(); });
-          }).length;
-          if (ok < (f.min || 1)) {
-            setFieldError(errBox, '至少需完整填寫 ' + f.min + ' 項（目前完成 ' + ok + ' 項），請補齊空白欄位', null);
-            var groups = formEl ? formEl.querySelectorAll('[data-rows-list="' + f.key + '"] .rowgroup') : [];
-            for (var gi = 0; gi < groups.length; gi++) {
-              var ctrls = groups[gi].querySelectorAll('[data-row-col]');
-              var rowHasEmpty = false;
-              for (var ti = 0; ti < ctrls.length; ti++) {
-                if (!String(ctrls[ti].value || '').trim()) {
-                  rowHasEmpty = true;
-                  ctrls[ti].style.borderColor = 'var(--danger)';
-                  ctrls[ti].setAttribute('aria-invalid', 'true');
-                  if (!firstTarget) firstTarget = ctrls[ti];
-                }
-              }
-              if (rowHasEmpty && gi >= (f.min || 1) - 1 && firstTarget) break;
+      } else if (m.kind === 'rows' && formEl && m.key) {
+        setFieldError(formEl.querySelector('[data-err-for="' + m.key + '"]'), m.msg, null);
+        var groups = formEl.querySelectorAll('[data-rows-list="' + m.key + '"] .rowgroup');
+        var needRows = m.need || 1;
+        for (var gi = 0; gi < groups.length; gi++) {
+          var ctrls = groups[gi].querySelectorAll('[data-row-col]');
+          var rowHasEmpty = false;
+          for (var ti = 0; ti < ctrls.length; ti++) {
+            if (!String(ctrls[ti].value || '').trim()) {
+              rowHasEmpty = true;
+              ctrls[ti].style.borderColor = 'var(--danger)';
+              ctrls[ti].setAttribute('aria-invalid', 'true');
+              if (!target) target = ctrls[ti];
             }
           }
-          return;
+          if (rowHasEmpty && gi >= needRows - 1 && target) break;
         }
-        if (f.type === 'files') {
-          var have = (item.files || []).map(function (x) { return x.slot; });
-          (f.list || []).forEach(function (slotName, sIdx) {
-            if (have.indexOf(slotName) < 0) {
-              var sErr = formEl ? formEl.querySelector('[data-err-slot="' + sIdx + '"]') : null;
-              setFieldError(sErr, f.sis ? '請從學生資訊網帶入或自行上傳「' + slotName + '」' : '請上傳「' + slotName + '」', null);
-              if (!firstTarget && formEl) {
-                firstTarget = formEl.querySelector('[data-act="sis-fetch"][data-slot-idx="' + sIdx + '"]') ||
-                  formEl.querySelector('[data-act="pick-slot-file"][data-slot-idx="' + sIdx + '"]');
-              }
-            }
-          });
-          return;
-        }
-        if (f.type === 'multi') {
-          if (f.required && !(v || []).length) {
-            setFieldError(errBox, '請至少選擇一項「' + f.label + '」', null);
-            if (!firstTarget && formEl) {
-              firstTarget = formEl.querySelector('[data-multi="' + f.key + '"] .chipbtn');
-            }
+      } else if (m.kind === 'file') {
+        if (m.slot && formEl) {
+          var sRow = findSlotRow(formEl, m.slot);
+          if (sRow) {
+            setFieldError(sRow.querySelector('.lx-field-err'), m.msg, null);
+            target = sRow.querySelector('[data-act="sis-fetch"]') ||
+              sRow.querySelector('[data-act="pick-slot-file"]') ||
+              sRow;
           }
-          return;
+        } else {
+          var dz = document.getElementById('lx-dropzone');
+          if (dz) {
+            dz.style.borderColor = 'var(--danger)';
+            target = dz;
+          }
         }
-        var inp = formEl ? formEl.querySelector('[name="' + f.key + '"]') : null;
-        if (f.required && !String(v || '').trim()) {
-          var verb = (f.type === 'select' || f.type === 'date') ? '選擇' : '填寫';
-          setFieldError(errBox, '請' + verb + '「' + f.label + '」', inp);
-          if (!firstTarget) firstTarget = inp;
-          return;
-        }
-        if (f.type === 'date' && v && v > LX.isoDay(LX.NOW)) {
-          setFieldError(errBox, '「' + f.label + '」不能晚於今天（' + LX.fmtDate(LX.NOW) + '）', inp);
-          if (!firstTarget) firstTarget = inp;
-          return;
-        }
-        if (f.min && String(v || '').trim() && LX.countChars(v) < f.min) {
-          var curC = LX.countChars(v);
-          setFieldError(errBox, '「' + f.label + '」至少需 ' + f.min + ' 字，目前 ' + curC + ' 字（還差 ' + (f.min - curC) + ' 字）', inp);
-          if (!firstTarget) firstTarget = inp;
-        }
-      });
-      if (item.def.after && data.testDate) {
-        var prevIt = LX.item(item.planId + '-' + item.def.after);
-        var prevD = prevIt && prevIt.data && prevIt.data.testDate;
-        if (prevD && data.testDate <= prevD) {
-          var tdInp = formEl ? formEl.querySelector('[name="testDate"]') : null;
-          var tdErr = formEl ? formEl.querySelector('[data-err-for="testDate"]') : null;
-          setFieldError(tdErr, '期末必須重新施測：測驗日期要晚於期初（' + LX.fmtDate(prevD) + '）', tdInp);
-          if (!firstTarget) firstTarget = tdInp;
-        }
+      } else if (m.kind === 'log') {
+        var firstEntryId = m.entryIds && m.entryIds.length ? m.entryIds[0] : '';
+        target = resolveMissingTarget(item, 'log', m.key, '', firstEntryId);
+      } else if (m.kind === 'sign') {
+        target = resolveMissingTarget(item, 'sign', m.key, '', '');
       }
-    } else if (item.def.kind === 'log') {
-      if (!(item.log || []).length) {
-        firstTarget = pageEl.querySelector('[data-act="add-log"]');
-      } else {
-        /* 確保問題紀錄可見並捲過去 */
-        if (logViewState.query || logViewState.month) {
-          logViewState.query = '';
-          logViewState.month = '';
-          var sInp = document.getElementById('lx-log-search');
-          if (sInp) sInp.value = '';
-          updateLogListLive(item);
-        }
-        var firstFlagged = pageEl.querySelector('.entry.flagged [data-act="edit-log"]') || pageEl.querySelector('.entry.flagged');
-        firstTarget = firstFlagged;
-      }
-    } else if (item.def.kind === 'upload') {
-      var dz = document.getElementById('lx-dropzone');
-      if (dz) {
-        dz.style.borderColor = 'var(--danger)';
-        firstTarget = dz;
-      }
-    } else if (item.def.kind === 'link') {
-      var lcb = document.getElementById('lx-link-done');
-      var lerr = pageEl.querySelector('[data-err-for="done"]');
-      setFieldError(lerr, '請完成測驗與輔導單後勾選此項', lcb);
-      firstTarget = lcb;
-    }
+      if (!firstTarget && target) firstTarget = target;
+    });
 
-    if (!firstTarget && item.def.sup && LX.signStatus(item) !== 'valid') {
-      firstTarget = pageEl.querySelector('#lx-sign-section [data-act="open-sign-inperson"]') || document.getElementById('lx-sign-section');
-    }
-
-    showToast(missingHintText(miss), null, 3800);
+    showToast(missingHintText(details.map(function (m) { return m.msg; })), null, 3800);
     if (firstTarget) scrollAndFocus(firstTarget);
     return false;
   }
@@ -3605,14 +3397,7 @@
     var hintEl = document.getElementById('lx-action-hint');
     var btnEl = document.getElementById('lx-submit-btn');
     if (!hintEl || !btnEl) return;
-    var probe = dataOverride
-      ? {
-          id: item.id, planId: item.planId, key: item.key, state: item.state,
-          def: item.def, plan: item.plan, student: item.student,
-          data: dataOverride, files: item.files, log: item.log,
-          sign: item.sign, signReq: item.signReq
-        }
-      : item;
+    var probe = buildProbeItem(item, dataOverride);
     if (dataOverride) updateRowsCountersLive(item, dataOverride);
     if (item.def.sup) updateSignSectionLive(item, dataOverride);
     updateMissingCardLive(item, dataOverride);
@@ -4022,173 +3807,7 @@
     return errors;
   }
 
-  /* ---------- 指導老師簽名板與面板 ---------- */
-  function mountSignPad(canvas, onChange) {
-    if (!canvas) return null;
-    var ctx = canvas.getContext('2d');
-    var strokes = []; // [[{x, y}, ...]]，以畫布寬高比例 0..1 儲存，旋轉螢幕可無損重繪
-    var activePointerId = null;
-    var pendingStart = null;
-    var currentStroke = null;
-    var cssW = 320;
-    var cssH = 200;
-
-    function paintAll() {
-      ctx.save();
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      var dpr = Math.max(1, window.devicePixelRatio || 1);
-      ctx.scale(dpr, dpr);
-      ctx.strokeStyle = '#1b2b5e';
-      ctx.fillStyle = '#1b2b5e';
-      ctx.lineWidth = 2.5;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      for (var i = 0; i < strokes.length; i++) {
-        var pts = strokes[i];
-        if (!pts.length) continue;
-        if (pts.length === 1) {
-          ctx.beginPath();
-          ctx.arc(pts[0].x * cssW, pts[0].y * cssH, 1.4, 0, Math.PI * 2);
-          ctx.fill();
-        } else {
-          ctx.beginPath();
-          ctx.moveTo(pts[0].x * cssW, pts[0].y * cssH);
-          for (var j = 1; j < pts.length; j++) {
-            ctx.lineTo(pts[j].x * cssW, pts[j].y * cssH);
-          }
-          ctx.stroke();
-        }
-      }
-      ctx.restore();
-    }
-
-    function resize() {
-      if (document.hidden) return;
-      var rect = canvas.getBoundingClientRect();
-      var w = rect.width > 20 ? rect.width : (canvas.parentElement ? canvas.parentElement.clientWidth : 320);
-      var h = rect.height > 20 ? rect.height : 200;
-      cssW = Math.max(200, w);
-      cssH = Math.max(160, h);
-      var dpr = Math.max(1, window.devicePixelRatio || 1);
-      canvas.width = Math.round(cssW * dpr);
-      canvas.height = Math.round(cssH * dpr);
-      paintAll();
-    }
-
-    function ptFromEvent(e) {
-      var rect = canvas.getBoundingClientRect();
-      var w = rect.width || cssW || 1;
-      var h = rect.height || cssH || 1;
-      return {
-        x: Math.max(0, Math.min(1, (e.clientX - rect.left) / w)),
-        y: Math.max(0, Math.min(1, (e.clientY - rect.top) / h))
-      };
-    }
-
-    function onDown(e) {
-      if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
-      e.preventDefault();
-      if (activePointerId !== null) return;
-      activePointerId = e.pointerId;
-      try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-      pendingStart = ptFromEvent(e);
-      currentStroke = null;
-    }
-    function onMove(e) {
-      if (activePointerId === null || e.pointerId !== activePointerId) return;
-      e.preventDefault();
-      var pt = ptFromEvent(e);
-      if (!currentStroke) {
-        if (!pendingStart) return;
-        var sx = (pt.x - pendingStart.x) * cssW;
-        var sy = (pt.y - pendingStart.y) * cssH;
-        if (sx * sx + sy * sy < 4) return;
-        currentStroke = [pendingStart, pt];
-        strokes.push(currentStroke);
-        pendingStart = null;
-        paintAll();
-        if (onChange) onChange();
-        return;
-      }
-      var last = currentStroke[currentStroke.length - 1];
-      var dx = (pt.x - last.x) * cssW;
-      var dy = (pt.y - last.y) * cssH;
-      if (dx * dx + dy * dy < 1.5) return;
-      currentStroke.push(pt);
-      paintAll();
-    }
-    function onUp(e) {
-      if (activePointerId === null || e.pointerId !== activePointerId) return;
-      e.preventDefault();
-      try { canvas.releasePointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-      activePointerId = null;
-      pendingStart = null;
-      currentStroke = null;
-      if (onChange) onChange();
-    }
-    function onCancel(e) {
-      if (activePointerId === null || e.pointerId !== activePointerId) return;
-      try { canvas.releasePointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-      if (currentStroke && currentStroke.length <= 2) {
-        var idx = strokes.indexOf(currentStroke);
-        if (idx >= 0) strokes.splice(idx, 1);
-        paintAll();
-      }
-      activePointerId = null;
-      pendingStart = null;
-      currentStroke = null;
-      if (onChange) onChange();
-    }
-    function onVisibility() {
-      if (!document.hidden) resize();
-    }
-    function preventTouch(e) { e.preventDefault(); }
-
-    canvas.addEventListener('pointerdown', onDown);
-    canvas.addEventListener('pointermove', onMove);
-    canvas.addEventListener('pointerup', onUp);
-    canvas.addEventListener('pointercancel', onCancel);
-    canvas.addEventListener('touchstart', preventTouch, { passive: false });
-    canvas.addEventListener('touchmove', preventTouch, { passive: false });
-    window.addEventListener('resize', resize);
-    document.addEventListener('visibilitychange', onVisibility);
-
-    resize();
-    if (window.requestAnimationFrame) {
-      window.requestAnimationFrame(resize);
-    }
-
-    return {
-      resize: resize,
-      clear: function () {
-        strokes = [];
-        activePointerId = null;
-        pendingStart = null;
-        currentStroke = null;
-        paintAll();
-        if (onChange) onChange();
-      },
-      hasStroke: function () {
-        return strokes.length > 0;
-      },
-      toDataURL: function () {
-        return canvas.toDataURL('image/png');
-      },
-      destroy: function () {
-        canvas.removeEventListener('pointerdown', onDown);
-        canvas.removeEventListener('pointermove', onMove);
-        canvas.removeEventListener('pointerup', onUp);
-        canvas.removeEventListener('pointercancel', onCancel);
-        canvas.removeEventListener('touchstart', preventTouch);
-        canvas.removeEventListener('touchmove', preventTouch);
-        window.removeEventListener('resize', resize);
-        document.removeEventListener('visibilitychange', onVisibility);
-      }
-    };
-  }
-
+  /* ---------- 指導老師簽名面板（簽名板本體由 assets/signpad.js 提供） ---------- */
   function refreshSignSheetState() {
     if (!activeSheet || activeSheet.kind !== 'sign') return;
     var item = LX.item(activeSheet.itemId);
@@ -4218,7 +3837,7 @@
   }
 
   function openSignInPersonSheet(item, triggerEl) {
-    var mt = mentorObj(item.plan);
+    var mt = LX.mentorOf(item.plan);
     var initName = (mt && mt.name) || (item.sign && item.sign.name) || '';
     var initTitle = (mt && mt.title) || (item.sign && item.sign.title) || '';
     var initComment = (item.sign && item.sign.comment) || '';
@@ -4276,7 +3895,7 @@
 
     openSheet(html, { kind: 'sign', itemId: item.id, fullscreen: true }, triggerEl, null);
     var canvas = document.getElementById('sg-canvas');
-    signPadCtrl = mountSignPad(canvas, refreshSignSheetState);
+    signPadCtrl = window.LXSignPad ? LXSignPad.mount(canvas, { onChange: refreshSignSheetState }) : null;
     refreshSignSheetState();
   }
 
@@ -4309,7 +3928,8 @@
           (canShare ? '<button type="button" class="btn" data-act="share-sign-link">' + ICONS.share + '<span>分享</span></button>' : '') +
           '<a class="btn" href="' + LX.esc(url) + '" target="_blank" rel="noopener">' + ICONS.ext + '<span>用這台裝置開啟（示範）</span></a>' +
         '</div>' +
-        '<div class="callout info wrap" style="margin-top:14px">連結 72 小時內有效，且為一次性使用；若重新產生連結，先前產生的舊連結會立即失效。老師簽完後這裡會自動更新。</div>' +
+        '<div class="callout warn wrap" style="margin-top:14px">示範版才會把連結顯示在這裡；正式版由系統寄到老師的校內信箱，老師要先輸入信箱收到的驗證碼才能簽名，學生拿不到連結。</div>' +
+        '<div class="callout info wrap" style="margin-top:10px">連結 72 小時內有效，且為一次性使用；若重新產生連結，先前產生的舊連結會立即失效。老師簽完後這裡會自動更新。</div>' +
       '</div>' +
       '<div class="sheet-foot">' +
         '<button type="button" class="btn" data-act="close-sheet">完成</button>' +
@@ -4372,8 +3992,6 @@
       var entries = item.log || [];
       var st = LX.logStats(item.plan.type, entries, item.def, item.plan.role);
       rows.push(['學習紀錄', entries.length + ' 筆・可認列 ' + st.counted + ' 小時（已登錄 ' + st.logged + ' 小時）']);
-    } else if (item.def.kind === 'link') {
-      rows.push(['完成狀態', (item.data && item.data.done) ? '已勾選完成' : '未勾選']);
     }
 
     var files = item.files || [];
@@ -4541,10 +4159,6 @@
     if (!el) return;
     var act = el.getAttribute('data-act');
 
-    if (act === 'toggle-theme') {
-      toggleTheme();
-      return;
-    }
     if (act === 'skip-main') {
       var mainEl = pageEl.querySelector('main.page');
       if (mainEl) {
@@ -4683,7 +4297,8 @@
         item,
         el.getAttribute('data-mkind') || '',
         el.getAttribute('data-mkey') || '',
-        el.getAttribute('data-mslot') || ''
+        el.getAttribute('data-mslot') || '',
+        el.getAttribute('data-mentry') || ''
       );
       return;
     }
@@ -5021,7 +4636,7 @@
             comment: sgComment,
             img: imgData,
             method: '當面簽名',
-            device: shortDeviceDesc()
+            device: window.LXSignPad ? LXSignPad.deviceDesc() : ''
           });
         });
         if (sRes.ok) {
@@ -5257,11 +4872,6 @@
       runLocal(function () { LX.addFile(item.id, file, slotName); });
       renderPreservingComment();
       showToast('已上傳「' + slotName + '」');
-      return;
-    }
-    if (target.getAttribute('data-act') === 'toggle-link-done') {
-      runLocal(function () { LX.saveDraft(item.id, { done: !!target.checked }); });
-      renderPreservingComment();
       return;
     }
     if (target.closest('#lx-form')) {
