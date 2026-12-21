@@ -1315,7 +1315,7 @@
     var unitOpts = EXT_UNITS.map(function (u) {
       return '<option value="' + esc(u) + '"' + (curUnit === u ? ' selected' : '') + '>' + esc(u) + '</option>';
     }).join('');
-    var samplePlaceholder = 'S00030418,職涯輔導,履歷面試實戰講座,600,2026-12-03\nS11240902,多元培訓工作坊,多元培訓與服務學習增能工作坊（第二天）,5000,2026-12-06';
+    var samplePlaceholder = 'S00030418,職涯輔導,履歷面試實戰講座,600,2026-12-03\nS00040902,多元培訓工作坊,多元培訓與服務學習增能工作坊（第二天）,5000,2026-12-06';
     var resHtml = '';
     if (ui.impRes) {
       var ir = ui.impRes;

@@ -10,8 +10,8 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 import os
-BASE = os.environ.get("LIXUE_BASE", "http://127.0.0.1:8785").rstrip("/")   # 測公開網址：LIXUE_BASE=https://lucas-0429.tail68e0f4.ts.net/lixue
-RESOLVE = os.environ.get("LIXUE_RESOLVE", "")   # 例如 "MAP lucas-0429.tail68e0f4.ts.net 103.84.155.153"：強制走 Funnel 公網中繼
+BASE = os.environ.get("LIXUE_BASE", "http://127.0.0.1:8785").rstrip("/")   # 測公開網址：LIXUE_BASE=https://karokeri.github.io/lixue-platform
+RESOLVE = os.environ.get("LIXUE_RESOLVE", "")   # 選用：Chromium --host-resolver-rules 的值，例如 "MAP example.com 203.0.113.10"
 ROOT = Path(__file__).resolve().parent.parent
 WIDTHS = [(360, 780), (412, 915), (768, 1024), (1280, 800)]
 STUDENT = ["#/", "#/plan/p1", "#/plan/p2", "#/item/p1-log", "#/item/p2-log1112", "#/item/p3-eval", "#/item/p3-proof",
