@@ -585,6 +585,15 @@
                   '</button>' +
                 '</li>' +
                 '<li>' +
+                  '<button type="button" class="list-row" data-act="login-student" data-id="s03" style="min-height:56px">' +
+                    '<div class="main">' +
+                      '<div class="title">學生：林語彤（試指導老師簽名）</div>' +
+                      '<div class="meta">企管系三年級・實作計畫的學習紀錄與期末評估表等老師簽名</div>' +
+                    '</div>' +
+                    '<span class="chev">' + ICONS.chev + '</span>' +
+                  '</button>' +
+                '</li>' +
+                '<li>' +
                   '<button type="button" class="list-row" data-act="login-office" style="min-height:56px">' +
                     '<div class="main">' +
                       '<div class="title">勵學基金辦公室</div>' +
@@ -4206,7 +4215,7 @@
     }
 
     if (act === 'login-sso' || act === 'login-student' || act === 'login') {
-      setStudentId(DEMO_STUDENT_ID);
+      setStudentId(act === 'login-student' && el.getAttribute('data-id') ? el.getAttribute('data-id') : DEMO_STUDENT_ID);
       if (location.hash !== '#/') location.hash = '#/';
       else render();
       if (act === 'login-sso') {
