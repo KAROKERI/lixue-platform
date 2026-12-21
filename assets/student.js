@@ -1262,10 +1262,12 @@
     var paidTotal = 0;
     var processingTotal = 0;
     var pendingPayoutTotal = 0;
-    var pendingAmountCount = 0;
+    var pendingAmountCount = 0, reviewCount = 0;
     awards.forEach(function (a) {
-      if (a.amount == null) { pendingAmountCount++; return; }
       var k = a.status && a.status.key;
+      if (k === 'rejected') return;
+      if (k === 'review') { reviewCount++; return; }
+      if (a.amount == null) { pendingAmountCount++; return; }
       if (k === 'paid') paidTotal += a.amount;
       else if (k === 'sent' || k === 'batched') processingTotal += a.amount;
       else if (k === 'approved') pendingPayoutTotal += a.amount;
@@ -1302,7 +1304,9 @@
             var amtText = a.amount == null ? '待承辦核定' : LX.money(a.amount);
             var amtStyle = a.amount == null
               ? 'font-size:14px;color:var(--warn);font-weight:600;white-space:nowrap'
-              : 'font-size:16px;font-weight:700;white-space:nowrap';
+              : a.status.key === 'rejected'
+                ? 'font-size:16px;font-weight:600;white-space:nowrap;color:var(--ink-3);text-decoration:line-through'
+                : 'font-size:16px;font-weight:700;white-space:nowrap';
             var isExternal = a.source && a.source !== '本平台審核';
             var metaParts = [];
             if (a.approvedAt) metaParts.push(LX.fmtDate(a.approvedAt));
@@ -1337,12 +1341,13 @@
             renderMoneyStat('已核定待撥款', pendingPayoutTotal, false) +
           '</div>' +
           (pendingAmountCount > 0 ? '<p class="faint wrap" style="margin-top:8px">另有 ' + pendingAmountCount + ' 筆金額核定中，核定後會計入待撥款金額。</p>' : '') +
+          (reviewCount > 0 ? '<p class="faint wrap" style="margin-top:8px">另有 ' + reviewCount + ' 筆由主辦單位匯入、勵學基金辦公室確認中，確認後會計入待撥款金額。</p>' : '') +
         '</section>' +
         accountCardHtml +
         '<section class="section">' +
           '<div class="section-head"><h2>核定明細</h2><span class="faint">' + awards.length + ' 筆</span></div>' +
           listHtml +
-          '<p class="faint wrap" style="margin-top:12px">講座、工作坊、職涯輔導等活動由主辦單位辦理，核定後會匯入這裡，一起撥款。</p>' +
+          '<p class="faint wrap" style="margin-top:12px">講座、工作坊、職涯輔導等活動由主辦單位辦理並審核，匯入這裡後再由勵學基金辦公室確認，和其他勵學金一起送出納組撥款。</p>' +
         '</section>' +
       '</main>'
     );

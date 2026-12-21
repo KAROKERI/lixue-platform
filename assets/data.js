@@ -6,7 +6,7 @@
 
   // 左上角標誌：路思義教堂剪影（雙曲拋物面外殼＋菱形格紋），全站共用，currentColor 跟著日夜主題換色
   var MARK_SVG = '<svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><mask id="lxLuce" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="32"><rect width="32" height="32" fill="#fff"/><path d="M-2 -58.5L34 -13.5M-2 -52.9L34 -7.9M-2 -47.3L34 -2.3M-2 -41.7L34 3.3M-2 -36.1L34 8.9M-2 -30.5L34 14.5M-2 -24.9L34 20.1M-2 -19.3L34 25.7M-2 -13.7L34 31.3M-2 -8.1L34 36.9M-2 -2.5L34 42.5M-2 3.1L34 48.1M-2 8.7L34 53.7M-2 14.3L34 59.3M-2 19.9L34 64.9M-2 25.5L34 70.5M-2 31.1L34 76.1M-2 36.7L34 81.7M-2 42.3L34 87.3M-2 47.9L34 92.9M-2 53.5L34 98.5M-2 59.1L34 104.1M-2 -53.5L34 -98.5M-2 -47.9L34 -92.9M-2 -42.3L34 -87.3M-2 -36.7L34 -81.7M-2 -31.1L34 -76.1M-2 -25.5L34 -70.5M-2 -19.9L34 -64.9M-2 -14.3L34 -59.3M-2 -8.7L34 -53.7M-2 -3.1L34 -48.1M-2 2.5L34 -42.5M-2 8.1L34 -36.9M-2 13.7L34 -31.3M-2 19.3L34 -25.7M-2 24.9L34 -20.1M-2 30.5L34 -14.5M-2 36.1L34 -8.9M-2 41.7L34 -3.3M-2 47.3L34 2.3M-2 52.9L34 7.9M-2 58.5L34 13.5M-2 64.1L34 19.1" stroke="#000" stroke-width="1.15"/></mask><path fill="currentColor" mask="url(#lxLuce)" d="M3.6 27Q11.6 22.6 14.85 3.4L14.85 27ZM28.4 27Q20.4 22.6 17.15 3.4L17.15 27Z"/><path fill="none" stroke="currentColor" stroke-width="1" stroke-linejoin="round" d="M3.6 27Q11.6 22.6 14.85 3.4L14.85 27ZM28.4 27Q20.4 22.6 17.15 3.4L17.15 27Z"/><path d="M2.4 28.6H29.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
-  var KEY = 'lixue-demo-v8';
+  var KEY = 'lixue-demo-v9';
   var NOW = new Date('2026-12-03T10:30:00+08:00');   // 示範情境日期（截止前一週）
   var TERM = '115 學年度第 1 學期';
 
@@ -458,7 +458,7 @@
   }
 
   function seed() {
-    var db = { v: 8, students: STUDENTS, teachers: TEACHERS, plans: [], items: [], notices: [], reads: {}, dueOverrides: {}, awards: [], batches: [], accounts: {} };
+    var db = { v: 9, students: STUDENTS, teachers: TEACHERS, plans: [], items: [], notices: [], reads: {}, dueOverrides: {}, awards: [], batches: [], accounts: {} };
     function plan(sid, type, extra) {
       var p = Object.assign({ id: 'p' + (db.plans.length + 1), studentId: sid, type: type, role: null, category: null, topic: '' }, extra || {});
       if (p.supId) { var mt = MENTORS.filter(function (m) { return m.id === p.supId; })[0]; p.mentor = { name: mt.name, title: mt.title }; delete p.supId; }
@@ -688,13 +688,19 @@
     importCredits('學務處處本部', [
       { studentNo: 'S00050317', ref: 'svc-115-1-1114', facet: '學務處活動', title: '服務學習增能講座（11/14）', amount: 1000, date: '2026-11-14' }
     ]);
+    // 示範：11 月中旬以前的兩筆辦公室已確認，另外兩筆還在待確認清單
+    db0.awards.forEach(function (a) {
+      if (a.review !== 'pending') return;
+      a.importedAt = '2026-11-28T09:00:00.000Z';
+      if (a.approvedAt < '2026-11-15') { a.review = 'ok'; a.reviewedAt = '2026-11-28T15:20:00.000Z'; }
+    });
   }
 
   /* ---------- 儲存 ---------- */
   var db = null, subs = [];
   function load() {
     try { db = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { db = null; }
-    if (!db || db.v !== 8) { db = seed(); seedAwards(db); save(true); }
+    if (!db || db.v !== 9) { db = seed(); seedAwards(db); save(true); }
     if (!db.activities) { db.activities = seedActivities(); db.saved = { s01: ['a2'] }; save(true); }   // v6 舊資料升級：補上活動
     return db;
   }
@@ -878,8 +884,37 @@
     if (b && b.status === 'paid') return { key: 'paid', label: '已入帳 ' + fmtDate(b.paidAt), tone: 'ok' };
     if (b && b.status === 'sent') return { key: 'sent', label: '撥款作業中（' + b.title + '）', tone: 'info' };
     if (b) return { key: 'batched', label: '已排入 ' + b.title, tone: 'info' };
+    if (a.review === 'rejected') return { key: 'rejected', label: '未認列：' + (a.rejectReason || ''), tone: 'danger' };
+    if (a.review === 'pending') return { key: 'review', label: '待勵學基金辦公室確認', tone: 'warn' };
     if (a.amount == null) return { key: 'pending', label: '金額核定中', tone: 'warn' };
     return { key: 'approved', label: '已核定，待排入撥款批次', tone: 'neutral' };
+  }
+  // 能不能排入撥款批次：金額已核定、各單位匯入的已經辦公室確認、還沒排過
+  function payable(a) { return !a.batchId && a.amount != null && a.review !== 'pending' && a.review !== 'rejected'; }
+  // 各單位匯入的認列，辦公室確認前給的提醒（不擋，只提示）：同一位學生同名項目重複、職涯輔導超過每學期上限
+  function creditHints(a) {
+    var out = [], all = db.awards || [];
+    if (all.some(function (o) { return o.id !== a.id && o.studentId === a.studentId && o.review !== 'rejected' && o.title === a.title; }))
+      out.push('這位學生已有同名項目，請確認不是同一場重複匯入');
+    if (a.facet === '職涯輔導') {
+      var sum = all.filter(function (o) { return o.studentId === a.studentId && o.facet === '職涯輔導' && o.review !== 'rejected'; })
+        .reduce(function (t, o) { return t + (o.amount || 0); }, 0);
+      if (sum > 12000) out.push('這位學生本學期職涯輔導合計 ' + money(sum) + '，超過職涯培力、職涯實踐各 6,000 元的上限');
+      else if (sum > 6000) out.push('這位學生本學期職涯輔導合計 ' + money(sum) + '，職涯培力、職涯實踐每學期各上限 6,000 元，請確認類別');
+    }
+    return out;
+  }
+  // 辦公室確認各單位匯入的認列：ok＝通過，之後才能排入撥款批次；reject＝不認列，須寫原因（學生端看得到）
+  function reviewCredits(ids, decision, reason) {
+    var why = String(reason || '').trim().slice(0, 200), n = 0;
+    if (decision === 'reject' && why.length < 2) return 0;
+    (db.awards || []).forEach(function (a) {
+      if (ids.indexOf(a.id) < 0 || a.review !== 'pending') return;
+      if (decision === 'ok') { a.review = 'ok'; a.reviewedAt = nowIso(); n++; }
+      else if (decision === 'reject') { a.review = 'rejected'; a.reviewedAt = nowIso(); a.rejectReason = why; n++; }
+    });
+    if (n) save();
+    return n;
   }
   function awards() { return (db.awards || []).slice().sort(function (a, b) { return String(b.approvedAt).localeCompare(String(a.approvedAt)); }); }
   function awardsFor(sid) { return awards().filter(function (a) { return a.studentId === sid; }).map(function (a) { return Object.assign({}, a, { status: awardStatus(a) }); }); }
@@ -893,7 +928,7 @@
   function batchTotal(b) { return (db.awards || []).filter(function (a) { return a.batchId === b.id; }).reduce(function (s, a) { return s + (a.amount || 0); }, 0); }
   function createBatch(month, awardIds, title) {   // month：歸屬月份 '2026-12'；title：自訂名稱（選填，例如「115-1 期末一次撥款」）
     if (!/^\d{4}-\d{2}$/.test(month)) return null;
-    var list = (db.awards || []).filter(function (a) { return awardIds.indexOf(a.id) >= 0 && !a.batchId && a.amount != null; });
+    var list = (db.awards || []).filter(function (a) { return awardIds.indexOf(a.id) >= 0 && payable(a); });
     if (!list.length) return null;
     var auto = (Number(month.slice(0, 4)) - 1911) + ' 年 ' + Number(month.slice(5)) + ' 月勵學金';
     var b = { id: uid('b'), month: month, title: String(title || '').trim().slice(0, 40) || auto, createdAt: nowIso(), status: 'draft', sentAt: null, paidAt: null };
@@ -934,7 +969,8 @@
     if (!b || b.status !== 'draft') return false;
     a.batchId = null; save(); return true;
   }
-  function importCredits(unit, rows) {   // 模擬各單位（職涯輔導、勞作教育、學務處活動）經 API 匯入的認列結果；正式版為 POST /api/v1/credits（HMAC 簽章）
+  function importCredits(unit, rows) {   // 模擬各單位（職涯輔導、勞作教育、學務處活動）經 API 匯入的認列結果；正式版為 POST /integrations/credits（HMAC 簽章）
+    // 匯入後先列為「待確認」，勵學基金辦公室確認過才能排入撥款批次，再整批送出納組
     var out = { added: 0, skipped: [] };
     (rows || []).forEach(function (r, i) {
       var s = db.students.filter(function (o) { return o.no === String(r.studentNo || '').trim(); })[0], n = Number(r.amount);
@@ -943,7 +979,8 @@
       var ref = 'ext:' + unit + ':' + r.ref;
       if ((db.awards || []).some(function (a) { return a.ref === ref; })) { out.skipped.push('第 ' + (i + 1) + ' 筆：已匯入過'); return; }
       db.awards.push({ id: uid('a'), studentId: s.id, planId: null, ref: ref, facet: r.facet || '其他', title: String(r.title || '').trim() || '外部認列',
-        amount: n, hours: null, approvedAt: r.date ? toDate(r.date).toISOString() : nowIso(), source: unit, batchId: null });
+        amount: n, hours: null, approvedAt: r.date ? toDate(r.date).toISOString() : nowIso(), source: unit, batchId: null,
+        review: 'pending', importedAt: nowIso(), reviewedAt: null });
       out.added++;
     });
     if (out.added) save();
@@ -1180,6 +1217,7 @@
     contentHash: contentHash, signStatus: signStatus, signItem: signItem, clearSign: clearSign, createSignLink: createSignLink,
     signRequest: signRequest, signByToken: signByToken, mentorOf: mentorOf, missingBeforeSign: missingBeforeSign, missingDetail: missingDetail, MARK_SVG: MARK_SVG,
     syncAwards: syncAwards, awards: awards, awardsFor: awardsFor, awardStatus: awardStatus, setAwardAmount: setAwardAmount,
+    payable: payable, creditHints: creditHints, reviewCredits: reviewCredits,
     batches: batches, batch: batch, batchTotal: batchTotal, checkBatch: checkBatch, createBatch: createBatch, markBatch: markBatch, removeFromBatch: removeFromBatch, deleteBatch: deleteBatch,
     importCredits: importCredits, accountOf: accountOf, SIS: SIS, fetchFromSIS: fetchFromSIS,
     SKILLS: SKILLS, RESOURCES: RESOURCES, FAQ: FAQ, isOpen: isOpen, approvedDay: approvedDay,

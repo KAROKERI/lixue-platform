@@ -15,7 +15,7 @@
 
   var ui = { hplan: 'all', stQ: '', stPlan: 'all', stState: 'all', rType: 'practice', sq: '', sel: -1, sopen: false, done: null, quiet: false, shellFor: null,
     ime: false, lock: 0, lockAct: '', lastPath: null, focusMain: false, sheetBack: 0, fromPop: false, lastFocus: null, sheet: null,
-    paySel: {}, impRes: null, pastActOpen: false };
+    paySel: {}, revSel: {}, impRes: null, pastActOpen: false };
   var drafts = {};
   var TYPES = Object.keys(LX.PLAN_TYPES);
   var EXT_UNITS = ['實習與學生成就中心', '學務處處本部', '勞作教育組'];
@@ -249,7 +249,7 @@
     return LX.allItems().filter(function (x) { return x.state === 'submitted'; }).sort(bySub);
   }
   function unbatchedAwards() {
-    return LX.awards().filter(function (a) { return !a.batchId; });
+    return LX.awards().filter(function (a) { return !a.batchId && a.review !== 'rejected'; });
   }
 
   function summ(sid) {
@@ -460,8 +460,9 @@
     var overStu = {}; over.forEach(function (x) { overStu[x.student.id] = 1; });
     var ub = unbatchedAwards();
     var ubPend = ub.filter(function (a) { return a.amount == null; }).length;
+    var ubRev = ub.filter(function (a) { return a.review === 'pending'; }).length;
     var ubSum = ub.reduce(function (s, a) { return s + (a.amount || 0); }, 0);
-    var ubNote = ub.length ? (LX.money(ubSum) + (ubPend ? '・' + ubPend + ' 筆待核定' : '')) : '均已排入批次';
+    var ubNote = ub.length ? (LX.money(ubSum) + (ubRev ? '・' + ubRev + ' 筆單位匯入待確認' : '') + (ubPend ? '・' + ubPend + ' 筆待核定' : '')) : '均已排入批次';
     var shown = ui.hplan === 'all' ? sub : sub.filter(function (x) { return x.plan.type === ui.hplan; });
 
     var h = '<h1>待處理</h1><p class="muted" style="margin-top:4px">' + esc(LX.TERM) + '・勵學基金辦公室</p>';
@@ -600,7 +601,7 @@
   }
   function studentAwardsHtml(sid) {
     var list = LX.awardsFor(sid), acc = LX.accountOf(sid);
-    var totalAmt = list.reduce(function (s, a) { return s + (a.amount || 0); }, 0);
+    var totalAmt = list.filter(function (a) { return a.review !== 'rejected'; }).reduce(function (s, a) { return s + (a.amount || 0); }, 0);
     var paidAmt = list.filter(function (a) { return a.status && a.status.key === 'paid'; }).reduce(function (s, a) { return s + (a.amount || 0); }, 0);
     var pendCnt = list.filter(function (a) { return a.amount == null; }).length;
     var accHtml = acc
@@ -1156,8 +1157,13 @@
   function viewPayouts() {
     var all = LX.awards(), bList = LX.batches(), bMap = {};
     bList.forEach(function (b) { bMap[b.id] = b; });
-    var pendAmt = all.filter(function (a) { return !a.batchId && a.amount == null; });
-    var ready = all.filter(function (a) { return !a.batchId && a.amount != null; });
+    var toReview = all.filter(function (a) { return !a.batchId && a.review === 'pending'; });
+    var rejected = all.filter(function (a) { return a.review === 'rejected'; });
+    var revMap = {};
+    toReview.forEach(function (a) { revMap[a.id] = 1; });
+    Object.keys(ui.revSel).forEach(function (k) { if (!revMap[k]) delete ui.revSel[k]; });
+    var pendAmt = all.filter(function (a) { return !a.batchId && a.amount == null && a.review !== 'rejected'; });
+    var ready = all.filter(LX.payable);
     var readyMap = {};
     ready.forEach(function (a) { readyMap[a.id] = 1; });
     Object.keys(ui.paySel).forEach(function (k) { if (!readyMap[k]) delete ui.paySel[k]; });
@@ -1171,13 +1177,48 @@
     var paidSum = paidList.reduce(function (s, a) { return s + (a.amount || 0); }, 0);
 
     var sisPayoutNote = '出納清冊所需的身分證字號與完整帳號，正式版由後端產生清冊時向東海學生資訊網即時查詢，不在本平台留存；示範版只匯出帳戶末四碼。';
-    var h = '<h1>勵學金撥款</h1><p class="muted" style="margin-top:4px">核定勵學金金額、建立撥款批次（依出納組的作業方式，可分批也可學期末一次送出）、最後確認後送交出納組並登錄入帳日期；撥款帳戶與身分證字號由東海學生資訊網帶入（畫面只顯示帳戶末四碼，資料有誤請學生至學生資訊網更正）。</p>';
+    var h = '<h1>勵學金撥款</h1><p class="muted" style="margin-top:4px">流程：各單位匯入的認列先由辦公室確認 → 核定金額 → 勾選建立撥款批次（可分批，也可學期末一次）→ 最後確認後整批送交出納組 → 登錄入帳日期。撥款帳戶與身分證字號由東海學生資訊網帶入（畫面只顯示帳戶末四碼，資料有誤請學生至學生資訊網更正）。</p>';
     h += '<div class="stats" style="margin-top:16px">' +
+      '<div class="card"><div class="stat num">' + toReview.length + '<small>筆</small></div><div class="muted">單位匯入待確認</div><div class="faint num">' + esc(LX.money(toReview.reduce(function (s, a) { return s + (a.amount || 0); }, 0))) + '</div></div>' +
       '<div class="card"><div class="stat num">' + ready.length + '<small>筆</small></div><div class="muted">待排入批次</div><div class="faint num">' + esc(LX.money(readySum)) + '</div></div>' +
       '<div class="card"><div class="stat num">' + pendAmt.length + '<small>筆</small></div><div class="muted">金額待核定</div><div class="faint">博雅、共通職能</div></div>' +
       '<div class="card"><div class="stat num">' + sentList.length + '<small>筆</small></div><div class="muted">撥款作業中</div><div class="faint num">' + esc(LX.money(sentSum)) +
       (draftBatches ? '（另有草稿 ' + draftBatches + ' 批' + (draftList.length ? ' ' + draftList.length + ' 筆・' + esc(LX.money(draftSum)) : '・空白') + '）' : '') + '</div></div>' +
       '<div class="card"><div class="stat num">' + paidList.length + '<small>筆</small></div><div class="muted">本學期已入帳</div><div class="faint num">' + esc(LX.money(paidSum)) + '</div></div></div>';
+
+    // 0. 各單位匯入待確認：辦公室確認後才能排入撥款批次
+    var revAllChecked = toReview.length > 0 && toReview.every(function (a) { return !!ui.revSel[a.id]; });
+    var revHead = '<input type="checkbox" id="revAll" aria-label="全選待確認的匯入項目"' + (revAllChecked ? ' checked' : '') + (toReview.length ? '' : ' disabled') + ' style="width:18px;height:18px;vertical-align:middle;accent-color:var(--brand);cursor:pointer">';
+    var revRows = toReview.map(function (a) {
+      var s = LX.student(a.studentId) || { id: a.studentId, name: a.studentId, no: '' };
+      var href = '#/student/' + encodeURIComponent(s.id);
+      var hints = LX.creditHints(a);
+      return '<tr><td style="width:40px"><input type="checkbox" data-rev-id="' + esc(a.id) + '" aria-label="選取 ' + esc(s.name + ' ' + a.title) + '"' + (ui.revSel[a.id] ? ' checked' : '') + ' style="width:18px;height:18px;vertical-align:middle;accent-color:var(--brand);cursor:pointer"></td>' +
+        '<td><a href="' + href + '" style="color:inherit;text-decoration:none">' + stuCell(s) + '</a></td>' +
+        '<td class="nowrap">' + badge('info', a.source) + '</td>' +
+        '<td class="wrap" style="min-width:170px">' + esc(a.title) + '<div class="faint">' + esc(a.facet) + '・活動日 ' + esc(LX.fmtDate(a.approvedAt)) + '</div>' +
+        (hints.length ? hints.map(function (t) { return '<div class="wrap" style="margin-top:4px;color:var(--warn);font-size:13px">' + esc(t) + '</div>'; }).join('') : '') + '</td>' +
+        '<td class="num nowrap"><b>' + esc(LX.money(a.amount)) + '</b></td>' +
+        '<td><div class="row" style="gap:6px;flex-wrap:nowrap"><button type="button" class="btn small ok" data-act="revOk" data-id="' + esc(a.id) + '">通過</button>' +
+        '<details class="rej"><summary class="btn small" style="list-style:none">不認列</summary>' +
+        '<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;min-width:220px"><input class="input" type="text" id="rej-' + esc(a.id) + '" data-draft="rej:' + esc(a.id) + '" maxlength="200" placeholder="原因（學生看得到）" value="' + esc(dv('rej:' + a.id)) + '" style="flex:1 1 160px;min-height:38px;padding:6px 10px">' +
+        '<button type="button" class="btn small danger" data-act="revReject" data-id="' + esc(a.id) + '">確定不認列</button></div></details></div></td></tr>';
+    }).join('');
+    var rejHtml = rejected.length
+      ? '<details style="margin-top:10px"><summary class="faint" style="cursor:pointer;min-height:40px;display:flex;align-items:center">已不認列 ' + rejected.length + ' 筆（看原因）</summary><ul class="list" style="margin-top:6px">' +
+        rejected.map(function (a) {
+          var s = LX.student(a.studentId) || { name: a.studentId, no: '' };
+          return '<li class="wrap" style="padding:10px 14px">' + esc(s.name + '（' + s.no + '）・' + a.title + '・' + LX.money(a.amount)) + '<div class="faint">' + esc(a.source + '匯入；原因：' + (a.rejectReason || '')) + '</div></li>';
+        }).join('') + '</ul></details>'
+      : '';
+    h += '<section class="section" id="sec-review"><div class="section-head"><h2>各單位匯入待確認</h2><span class="faint num">' + toReview.length + ' 筆</span></div>' +
+      '<p class="faint wrap" style="margin:-4px 0 10px">職涯輔導、學務處活動等由各單位自辦、自行審核後匯入；辦公室確認學生與金額無誤後按「通過」，才會進入待排入批次。</p>' +
+      (toReview.length
+        ? table([revHead, '學生', '匯入單位', '項目', '金額', ''], revRows) +
+          '<div class="card" style="margin-top:10px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between">' +
+          '<div class="muted num" id="revSelInfo">已勾選 0 筆</div>' +
+          '<button type="button" class="btn primary" data-act="revOkSel">勾選的全部通過</button></div>'
+        : '<div class="card"><div class="empty">目前沒有待確認的匯入項目</div></div>') + rejHtml + '</section>';
 
     // 1. 金額待核定
     var pendRows = pendAmt.map(function (a) {
@@ -1279,14 +1320,14 @@
     if (ui.impRes) {
       var ir = ui.impRes;
       resHtml = '<div class="callout ' + (ir.skipped.length ? 'warn' : 'ok') + '" id="impResult" style="margin-top:14px">' +
-        '<div><b>新增 ' + ir.added + ' 筆</b>（匯入單位：' + esc(ir.unit) + '）</div>' +
+        '<div><b>新增 ' + ir.added + ' 筆</b>（匯入單位：' + esc(ir.unit) + '）' + (ir.added ? '，已列入上方「各單位匯入待確認」，確認後才會排入撥款' : '') + '</div>' +
         (ir.skipped.length
           ? '<div style="margin-top:6px">略過 ' + ir.skipped.length + ' 筆：<ul style="margin:4px 0 0;padding-left:20px">' +
             ir.skipped.map(function (m) { return '<li class="wrap">' + esc(m) + '</li>'; }).join('') + '</ul></div>'
           : '') + '</div>';
     }
     h += '<section class="section"><div class="section-head"><h2>外部單位匯入</h2></div>' +
-      '<div class="card"><div class="callout info" style="margin-bottom:14px">講座、工作坊、職涯輔導由各單位自辦，正式版由各單位系統呼叫 API 匯入；示範版可貼上 CSV。</div>' +
+      '<div class="card"><div class="callout info" style="margin-bottom:14px">講座、工作坊、職涯輔導由各單位自辦並自行審核，正式版由各單位系統呼叫 API 匯入；示範版可貼上 CSV。匯入後會先進「各單位匯入待確認」。</div>' +
       '<div class="field"><label class="label" for="impUnit">辦理單位</label>' +
       '<select class="select" id="impUnit" data-draft="impUnit" style="max-width:340px">' + unitOpts + '</select></div>' +
       '<div class="field"><label class="label" for="impCsv">認列明細 CSV</label>' +
@@ -1314,6 +1355,12 @@
     }
     var info = document.getElementById('paySelInfo');
     if (info) info.textContent = '已勾選 ' + cnt + ' 筆・合計 ' + LX.money(sum);
+    var rBoxes = Array.prototype.slice.call(app.querySelectorAll('input[data-rev-id]')), rc = 0;
+    rBoxes.forEach(function (c) { var on = !!ui.revSel[c.getAttribute('data-rev-id')]; c.checked = on; if (on) rc++; });
+    var rAll = document.getElementById('revAll');
+    if (rAll) { rAll.checked = rBoxes.length > 0 && rc === rBoxes.length; rAll.indeterminate = rc > 0 && rc < rBoxes.length; }
+    var rInfo = document.getElementById('revSelInfo');
+    if (rInfo) rInfo.textContent = '已勾選 ' + rc + ' 筆';
   }
 
   function downloadBatchCsv(batchId) {
@@ -2294,7 +2341,7 @@
   }
 
   function resetUiState() {
-    drafts = {}; ui.done = null; ui.paySel = {}; ui.impRes = null; ui.pastActOpen = false;
+    drafts = {}; ui.done = null; ui.paySel = {}; ui.revSel = {}; ui.impRes = null; ui.pastActOpen = false;
     ui.hplan = 'all'; ui.stQ = ''; ui.stPlan = 'all'; ui.stState = 'all';
   }
 
@@ -2463,7 +2510,7 @@
     createBatch: function () {
       if (!me() || locked('createBatch')) return;
       var readyIds = {};
-      LX.awards().forEach(function (a) { if (!a.batchId && a.amount != null) readyIds[a.id] = 1; });
+      LX.awards().forEach(function (a) { if (LX.payable(a)) readyIds[a.id] = 1; });
       var ids = Object.keys(ui.paySel).filter(function (k) { return ui.paySel[k] && readyIds[k]; });
       if (!ids.length) {
         toast('請先勾選要排入批次的勵學金');
@@ -2573,7 +2620,33 @@
       toast('已刪除空白草稿批次：' + b.title);
       render();
     },
-    importCsv: function () { doImportCredits(); }
+    importCsv: function () { doImportCredits(); },
+    revOk: function (el) {
+      if (!me() || locked('rev')) return;
+      var id = el.getAttribute('data-id'); setLock('rev', 300); blurActive();
+      var n; ui.quiet = true; try { n = LX.reviewCredits([id], 'ok'); } finally { ui.quiet = false; }
+      delete ui.revSel[id];
+      toast(n ? '已通過，移到「待排入批次」' : '這筆已經處理過了'); render();
+    },
+    revOkSel: function () {
+      if (!me() || locked('rev')) return;
+      var ids = Object.keys(ui.revSel).filter(function (k) { return ui.revSel[k]; });
+      if (!ids.length) { toast('請先勾選要通過的項目'); var ra = document.getElementById('revAll'); if (ra && !ra.disabled) ra.focus(); return; }
+      setLock('rev', 400); blurActive();
+      var n; ui.quiet = true; try { n = LX.reviewCredits(ids, 'ok'); } finally { ui.quiet = false; }
+      ui.revSel = {};
+      toast('已通過 ' + n + ' 筆，移到「待排入批次」'); render();
+    },
+    revReject: function (el) {
+      if (!me() || locked('rev')) return;
+      var id = el.getAttribute('data-id'), inp = document.getElementById('rej-' + id);
+      var why = String(inp ? inp.value : dv('rej:' + id)).trim();
+      if (why.length < 2) { toast('請寫不認列的原因（學生看得到）'); if (inp) inp.focus(); return; }
+      setLock('rev', 400); blurActive();
+      var n; ui.quiet = true; try { n = LX.reviewCredits([id], 'reject', why); } finally { ui.quiet = false; }
+      delete ui.revSel[id]; delete drafts['rej:' + id];
+      toast(n ? '已不認列，學生端會看到原因' : '這筆已經處理過了'); render();
+    }
   };
 
   /* ---------- 事件（全部委派） ---------- */
@@ -2581,6 +2654,16 @@
     var el = e.target;
     if (el.id === 'payAll') {
       Array.prototype.forEach.call(app.querySelectorAll('input[data-pay-id]'), function (c) { ui.paySel[c.getAttribute('data-pay-id')] = el.checked; });
+      syncPayBar();
+      return;
+    }
+    if (el.id === 'revAll') {
+      Array.prototype.forEach.call(app.querySelectorAll('input[data-rev-id]'), function (c) { ui.revSel[c.getAttribute('data-rev-id')] = el.checked; });
+      syncPayBar();
+      return;
+    }
+    if (el.hasAttribute && el.hasAttribute('data-rev-id')) {
+      ui.revSel[el.getAttribute('data-rev-id')] = el.checked;
       syncPayBar();
       return;
     }

@@ -251,7 +251,7 @@ CREATE TABLE batches (                        -- 撥款批次（依出納組作�
   CHECK (status = 'draft' OR (confirmed_by IS NOT NULL AND sent_at IS NOT NULL))
 );
 
-CREATE TABLE awards (                         -- 已核定的勵學金（本平台審核通過或外部單位匯入）
+CREATE TABLE awards (                         -- 勵學金（本平台審核通過自動核定；外部單位匯入者須經辦公室確認）
   award_id    uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   student_no  varchar(12) NOT NULL REFERENCES students,
   plan_id     uuid REFERENCES plans,          -- 外部單位匯入者為 NULL
@@ -262,8 +262,15 @@ CREATE TABLE awards (                         -- 已核定的勵學金（本平�
   hours       numeric(5,1),
   approved_at timestamptz NOT NULL,
   source      text NOT NULL,                  -- 本平台審核／實習與學生成就中心／學務處處本部…
-  batch_id    uuid REFERENCES batches
+  review      text NOT NULL DEFAULT 'ok' CHECK (review IN ('pending','ok','rejected')),   -- 外部單位匯入先為 pending，辦公室確認後才能排入批次
+  imported_at timestamptz,                    -- 外部單位匯入時間（本平台審核者為 NULL）
+  reviewed_by varchar(20) REFERENCES staff,
+  reviewed_at timestamptz,
+  reject_reason text CHECK (review <> 'rejected' OR length(reject_reason) >= 2),   -- 不認列一定要寫原因，學生端看得到
+  batch_id    uuid REFERENCES batches,
+  CHECK (batch_id IS NULL OR review = 'ok')   -- 待確認或不認列的不能排入撥款批次
 );
+CREATE INDEX awards_review ON awards (imported_at) WHERE review = 'pending';
 CREATE INDEX awards_unbatched ON awards (approved_at) WHERE batch_id IS NULL;
 
 CREATE TABLE credit_sources (                 -- 可呼叫匯入 API 的外部單位；金鑰放金鑰管理服務，這裡只存參照

@@ -242,8 +242,24 @@ paths:
     get:
       tags: [payout]
       summary: 勵學金列表（LX.awards）
-      parameters: [ { name: status, in: query, schema: { type: string, enum: [pending, approved, batched, sent, paid] } } ]
+      parameters: [ { name: status, in: query, schema: { type: string, enum: [review, rejected, pending, approved, batched, sent, paid] } } ]
       responses: { '200': { content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Award' } } } } } }
+  /office/awards/review:
+    post:
+      tags: [payout]
+      summary: 確認各單位匯入的認列（LX.reviewCredits）；通過後才能排入撥款批次
+      description: 可一次送多筆。`reject` 必須附原因，學生端會看到；每筆決定寫入稽核紀錄。已處理過的項目略過不重複計算。
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [awardIds, decision]
+              properties:
+                awardIds: { type: array, items: { type: string, format: uuid }, maxItems: 500 }
+                decision: { type: string, enum: [ok, reject] }
+                reason: { type: string, maxLength: 200, description: decision 為 reject 時必填 }
+      responses: { '200': { description: '{ updated }' } }
   /office/awards/{awardId}:
     patch:
       tags: [payout]
@@ -274,6 +290,7 @@ paths:
       description: |
         以單位金鑰做 HMAC-SHA256 簽章：`X-Lixue-Unit`、`X-Lixue-Timestamp`、`X-Lixue-Signature: hex(hmac(key, timestamp + "." + body))`，
         時間誤差超過 5 分鐘拒絕。每筆以 `ref` 冪等，重送不會重複核定。
+        匯入的認列先列為「待確認」（review = pending），由勵學基金辦公室確認後（`POST /office/awards/review`）才能排入撥款批次，再整批送交出納組。
       security: [ { unitHmac: [] } ]
       requestBody:
         content:
@@ -416,7 +433,7 @@ components:
         approvedAt: { type: string, format: date-time }
         source: { type: string }
         batchId: { type: [string, 'null'] }
-        status: { type: object, properties: { key: { type: string, enum: [pending, approved, batched, sent, paid] }, label: { type: string } } }
+        status: { type: object, properties: { key: { type: string, enum: [review, rejected, pending, approved, batched, sent, paid] }, label: { type: string } } }
     AccountMasked:
       type: object
       properties:
