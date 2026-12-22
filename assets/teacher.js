@@ -576,23 +576,14 @@
   }
   function planLogLine(p, items) {
     if (!LX.PLAN_TYPES[p.type].log) return '';
-    var active = [], retEntries = [], hasSubmittedLog = false, hasReturnedLog = false;
-    items.forEach(function (x) {
-      if (x.def.kind !== 'log') return;
-      if (x.state === 'approved' || x.state === 'submitted') {
-        hasSubmittedLog = true;
-        active = active.concat(x.log || []);
-      } else if (x.state === 'returned') {
-        hasReturnedLog = true;
-        retEntries = retEntries.concat(x.log || []);
-      }
-    });
-    var st = LX.logStats(p.type, active, null, p.role);
+    function hasLog(states) { return items.some(function (x) { return x.def.kind === 'log' && states.indexOf(x.state) >= 0; }); }
+    var hasSubmittedLog = hasLog(['approved', 'submitted']), hasReturnedLog = hasLog(['returned']);
+    var st = LX.planLogStats(p, ['approved', 'submitted']);
     var s = '可認列 ' + st.counted + ' 小時';
     if (st.tier) s += '・達 ' + st.tier[0] + ' 小時級距';
     if (st.logged !== st.counted) s += '（已送出登錄 ' + st.logged + ' 小時）';
     if (hasReturnedLog) {
-      var rst = LX.logStats(p.type, retEntries, null, p.role);
+      var rst = LX.planLogStats(p, ['returned']);
       s += '（另有需修改 ' + rst.logged + ' 小時暫不計入）';
     } else if (!hasSubmittedLog) {
       s += '（學習紀錄尚未送出）';
@@ -734,7 +725,7 @@
     var entries = (x.log || []).slice().sort(function (a, b) { return (a.date + (a.start || '')).localeCompare(b.date + (b.start || '')); });
     var third, h = '';
     if (x.def.approvedFrom) {
-      var ad = LX.toDate(x.def.approvedFrom), md = (ad.getMonth() + 1) + '/' + ad.getDate();
+      var ad = LX.tw(x.def.approvedFrom), md = (ad.getUTCMonth() + 1) + '/' + ad.getUTCDate();
       h += '<div class="callout info" style="margin-bottom:14px;padding:10px 14px;font-size:14px"><b>申請通過日 ' + esc(md) + '</b>・通過日（' + esc(LX.fmtDate(x.def.approvedFrom)) + '）前的學習紀錄不予認列</div>';
     } else if (x.def.appPending) {
       h += '<div class="callout warn" style="margin-bottom:14px;padding:10px 14px;font-size:14px">申請通過後才能開始執行，通過前的時數不予認列。</div>';
@@ -804,6 +795,7 @@
     if (by === 'student') {
       return { label: a === 'resubmit' ? '學生修改後重新送出' : a === 'withdraw' ? '學生撤回修改' : a === 'comment' ? '學生留言' : '學生送出', tone: '' };
     }
+    if (a === 'reopen') return { label: '勵學基金辦公室撤銷通過', tone: 'danger' };
     return { label: a === 'approve' ? '勵學基金辦公室通過' : a === 'return' ? '勵學基金辦公室 退回修改' : '勵學基金辦公室 留言', tone: a === 'approve' ? 'ok' : a === 'return' ? 'danger' : '' };
   }
 
@@ -856,7 +848,12 @@
         '<div style="display:flex;gap:8px;margin-top:14px"><button type="button" class="btn danger" id="btnReturn" data-act="return" data-id="' + esc(id) + '" style="flex:1"' + (reasonOk(jv) ? '' : ' disabled') + '>退回修改</button>' +
         '<button type="button" class="btn ok" data-act="approve" data-id="' + esc(id) + '" style="flex:1;color:var(--on-brand)">通過</button></div>';
     } else if (st === 'approved') {
-      h += '<div class="callout ok">已通過・' + esc(x.reviewedAt ? LX.fmtDateTime(x.reviewedAt) : '') + '</div>';
+      h += '<div class="callout ok">已通過・' + esc(x.reviewedAt ? LX.fmtDateTime(x.reviewedAt) : '') + '</div>' +
+        '<details class="rej" style="margin-top:10px"><summary class="btn small" style="list-style:none">撤銷通過</summary>' +
+        '<div class="field" style="margin-top:10px"><label class="label" for="reopenWhy">撤銷原因（學生看得到）</label>' +
+        '<p class="help">會回到「審核中」，並收回因此核定、還沒排入批次的勵學金。</p>' +
+        '<input class="input" type="text" id="reopenWhy" maxlength="200" data-draft="ro:' + esc(id) + '" value="' + esc(dv('ro:' + id)) + '"></div>' +
+        '<button type="button" class="btn small danger" style="margin-top:8px" data-act="reopen" data-id="' + esc(id) + '">確定撤銷</button></details>';
     } else if (st === 'returned') {
       h += '<div class="callout danger"><div style="font-weight:600">已退回，等待學生修改</div>' + (returnReason(x) ? '<div class="wrap" style="margin-top:6px;white-space:pre-wrap">' + esc(returnReason(x)) + '</div>' : '') + '</div>';
     } else {
@@ -1025,7 +1022,7 @@
     var s = LX.fmtDate(o.start, true);
     if (!o.end || o.end === o.start) return s;
     if (LX.isoDay(o.start) === LX.isoDay(o.end)) {
-      var ed = LX.toDate(o.end), eh = ed.getHours(), em = ed.getMinutes();
+      var ed = LX.tw(o.end), eh = ed.getUTCHours(), em = ed.getUTCMinutes();
       return s + '–' + (eh < 10 ? '0' : '') + eh + ':' + (em < 10 ? '0' : '') + em;
     }
     return s + ' – ' + LX.fmtDate(o.end, true);
@@ -1208,7 +1205,8 @@
       ? '<details style="margin-top:10px"><summary class="faint" style="cursor:pointer;min-height:40px;display:flex;align-items:center">已不認列 ' + rejected.length + ' 筆（看原因）</summary><ul class="list" style="margin-top:6px">' +
         rejected.map(function (a) {
           var s = LX.student(a.studentId) || { name: a.studentId, no: '' };
-          return '<li class="wrap" style="padding:10px 14px">' + esc(s.name + '（' + s.no + '）・' + a.title + '・' + LX.money(a.amount)) + '<div class="faint">' + esc(a.source + '匯入；原因：' + (a.rejectReason || '')) + '</div></li>';
+          return '<li class="wrap" style="padding:10px 14px">' + esc(s.name + '（' + s.no + '）・' + a.title + '・' + LX.money(a.amount)) + '<div class="faint">' + esc(a.source + '匯入；原因：' + (a.rejectReason || '')) + '</div>' +
+            '<button type="button" class="btn small" style="margin-top:6px" data-act="revReopen" data-id="' + esc(a.id) + '">恢復待確認</button></li>';
         }).join('') + '</ul></details>'
       : '';
     h += '<section class="section" id="sec-review"><div class="section-head"><h2>各單位匯入待確認</h2><span class="faint num">' + toReview.length + ' 筆</span></div>' +
@@ -1246,7 +1244,7 @@
         '<td><a href="' + href + '" style="color:inherit;text-decoration:none">' + stuCell(s) + '</a></td>' +
         '<td>' + esc(a.facet) + '</td><td class="wrap" style="min-width:160px">' + esc(a.title) + '</td>' +
         '<td class="nowrap">' + esc(LX.fmtDate(a.approvedAt)) + '</td>' +
-        '<td class="num nowrap"><b>' + esc(LX.money(a.amount)) + '</b></td>' +
+        '<td class="num nowrap"><b>' + esc(LX.money(a.amount)) + '</b>' + (a.manual ? '<div><button type="button" class="btn small" style="margin-top:4px" data-act="clearAmt" data-id="' + esc(a.id) + '">重新核定</button></div>' : '') + '</td>' +
         '<td class="nowrap">' + (a.source === '本平台審核' ? badge('neutral', a.source) : badge('info', a.source)) + '</td></tr>';
     }).join('');
     var curMonth = dv('payMonth', '2026-12');
@@ -2400,6 +2398,17 @@
     },
     approve: function (el) { var id = actReviewId(el); if (id) judge('approve', id); },
     return: function (el) { var id = actReviewId(el); if (id) judge('return', id); },
+    reopen: function (el) {
+      var id = actReviewId(el), inp = document.getElementById('reopenWhy');
+      if (!id || !me() || locked('judge')) return;
+      var r;
+      ui.quiet = true;
+      try { r = LX.reopen(id, inp ? inp.value : dv('ro:' + id)); } finally { ui.quiet = false; }
+      if (!r.ok) { toast(r.msg); if (inp) inp.focus(); return; }
+      setLock('judge', 600); blurActive(); delete drafts['ro:' + id];
+      toast('已撤銷通過，回到審核中' + (r.awardsRemoved ? '，並收回 ' + r.awardsRemoved + ' 筆勵學金' : ''));
+      ui.focusMain = true; render(); window.scrollTo(0, 0);
+    },
     comment: function (el) {
       var id = actReviewId(el), t = me();
       if (!id || !t) return;
@@ -2506,6 +2515,12 @@
       if (ok) { delete drafts['amt:' + id]; toast('已核定 ' + LX.money(n)); }
       else toast('這筆勵學金已排入批次，不能再改金額');
       render();
+    },
+    clearAmt: function (el) {
+      if (!me() || locked('setAmt')) return;
+      setLock('setAmt', 450); blurActive();
+      var ok; ui.quiet = true; try { ok = LX.clearAwardAmount(el.getAttribute('data-id')); } finally { ui.quiet = false; }
+      toast(ok ? '已退回「金額待核定」，請重新填寫金額' : '這筆勵學金已排入批次，不能再改金額'); render();
     },
     createBatch: function () {
       if (!me() || locked('createBatch')) return;
@@ -2636,6 +2651,12 @@
       var n; ui.quiet = true; try { n = LX.reviewCredits(ids, 'ok'); } finally { ui.quiet = false; }
       ui.revSel = {};
       toast('已通過 ' + n + ' 筆，移到「待排入批次」'); render();
+    },
+    revReopen: function (el) {
+      if (!me() || locked('rev')) return;
+      setLock('rev', 300); blurActive();
+      var n; ui.quiet = true; try { n = LX.reviewCredits([el.getAttribute('data-id')], 'reopen'); } finally { ui.quiet = false; }
+      toast(n ? '已恢復成待確認' : '這筆已經處理過了'); render();
     },
     revReject: function (el) {
       if (!me() || locked('rev')) return;

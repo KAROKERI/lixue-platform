@@ -47,8 +47,8 @@ CREATE TABLE item_defs (                      -- 每學期的應繳項目設定�
   key           text       NOT NULL,          -- app／log／eval／proof／pre／post…
   stage         text       NOT NULL,          -- 申請／執行／期末
   title         text       NOT NULL,
-  kind          text       NOT NULL CHECK (kind IN ('form', 'log', 'upload', 'link')),
-  form_code     text,                         -- practiceApp、ucanRound…（表單欄位定義放在 form_defs）
+  kind          text       NOT NULL CHECK (kind IN ('form', 'log', 'upload')),
+  form_code     text,                         -- practiceApp、ucanRound…（欄位定義在前後端共用的規則程式 FORMS，不進資料庫）
   opens_at      timestamptz,
   due_at        timestamptz NOT NULL,
   needs_signature       boolean NOT NULL DEFAULT false,
@@ -106,7 +106,9 @@ CREATE TABLE log_entries (                    -- 學習紀錄（時數規則在�
   hours      numeric(4,1),                    -- 其他計畫直接記時數
   text       text NOT NULL,
   updated_at timestamptz NOT NULL DEFAULT now(),
-  CHECK ((start_time IS NOT NULL AND end_time IS NOT NULL AND end_time > start_time) OR hours > 0)
+  -- 組伴記起訖、其他記時數，兩者擇一。CHECK 遇到 NULL 會放行，所以每個分支都要明寫 IS NOT NULL
+  CHECK ((hours IS NULL AND start_time IS NOT NULL AND end_time IS NOT NULL AND end_time > start_time)
+      OR (start_time IS NULL AND end_time IS NULL AND hours IS NOT NULL AND hours > 0))
 );
 
 CREATE TABLE files (                          -- 上傳檔放物件儲存（S3 相容或校內 NAS），這裡只存中繼資料
@@ -127,7 +129,7 @@ CREATE TABLE item_events (                    -- 歷程與稽核：只增不改�
   item_id    uuid NOT NULL REFERENCES items,
   actor_type text NOT NULL CHECK (actor_type IN ('student', 'office', 'mentor', 'system')),
   actor_id   text,
-  action     text NOT NULL,                   -- submit／resubmit／withdraw／sign／approve／return／comment
+  action     text NOT NULL,                   -- submit／resubmit／withdraw／sign／approve／return／reopen／comment
   text       text,
   at         timestamptz NOT NULL DEFAULT now(),
   ip         inet,
@@ -255,7 +257,7 @@ CREATE TABLE awards (                         -- 勵學金（本平台審核通�
   award_id    uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   student_no  varchar(12) NOT NULL REFERENCES students,
   plan_id     uuid REFERENCES plans,          -- 外部單位匯入者為 NULL
-  ref         text NOT NULL UNIQUE,           -- 冪等鍵：本平台為 item/plan id；外部為 'ext:單位:對方編號'
+  ref         text NOT NULL,                  -- 冪等鍵（見下方唯一索引）：本平台為 item/plan id；外部為 'ext:單位:對方編號'
   facet       text NOT NULL,                  -- 輔導面向
   title       text NOT NULL,
   amount      integer CHECK (amount BETWEEN 0 AND 100000),   -- NULL＝待承辦核定（博雅、共通職能）
@@ -266,12 +268,14 @@ CREATE TABLE awards (                         -- 勵學金（本平台審核通�
   imported_at timestamptz,                    -- 外部單位匯入時間（本平台審核者為 NULL）
   reviewed_by varchar(20) REFERENCES staff,
   reviewed_at timestamptz,
-  reject_reason text CHECK (review <> 'rejected' OR length(reject_reason) >= 2),   -- 不認列一定要寫原因，學生端看得到
+  reject_reason text CHECK (review <> 'rejected' OR (reject_reason IS NOT NULL AND length(btrim(reject_reason)) >= 2)),   -- 不認列一定要寫原因，學生端看得到
+  voided_at   timestamptz,                    -- 承辦撤銷通過時作廢（不硬刪）；只有還沒排入批次的能作廢
   batch_id    uuid REFERENCES batches,
-  CHECK (batch_id IS NULL OR review = 'ok')   -- 待確認或不認列的不能排入撥款批次
+  CHECK (batch_id IS NULL OR (review = 'ok' AND amount IS NOT NULL AND voided_at IS NULL))   -- 待確認、不認列、未核定金額或已作廢的不能排入撥款批次
 );
+CREATE UNIQUE INDEX awards_ref ON awards (ref) WHERE voided_at IS NULL;   -- 冪等鍵：同一來源只能有一筆有效的勵學金；作廢後重新通過可以再核定
 CREATE INDEX awards_review ON awards (imported_at) WHERE review = 'pending';
-CREATE INDEX awards_unbatched ON awards (approved_at) WHERE batch_id IS NULL;
+CREATE INDEX awards_unbatched ON awards (approved_at) WHERE batch_id IS NULL AND voided_at IS NULL;
 
 CREATE TABLE credit_sources (                 -- 可呼叫匯入 API 的外部單位；金鑰放金鑰管理服務，這裡只存參照
   unit        text PRIMARY KEY,

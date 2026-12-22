@@ -200,13 +200,17 @@
   var WD = ['日', '一', '二', '三', '四', '五', '六'];
   function toDate(v) { return v instanceof Date ? v : new Date(String(v).length <= 10 ? v + 'T00:00:00+08:00' : (/[+Z]/.test(String(v).slice(10)) ? v : v + '+08:00')); }
   function pad(n) { return (n < 10 ? '0' : '') + n; }
+  /* 日期一律以台灣時間顯示與計算，不看裝置時區：學生人在國外時，截止日才不會差一天。
+     tw() 回傳平移 8 小時的時間，用 getUTC* 讀出來就是台灣的年月日時分。 */
+  function tw(v) { return new Date(toDate(v).getTime() + 8 * 3600000); }
+  function twIso(v) { return tw(v).toISOString().replace('Z', '+08:00'); }
   function fmtDate(v, withTime) {   // 12/10（四）23:59
-    var d = toDate(v);
-    var s = (d.getMonth() + 1) + '/' + d.getDate() + '（' + WD[d.getDay()] + '）';
-    return withTime ? s + pad(d.getHours()) + ':' + pad(d.getMinutes()) : s;
+    var d = tw(v);
+    var s = (d.getUTCMonth() + 1) + '/' + d.getUTCDate() + '（' + WD[d.getUTCDay()] + '）';
+    return withTime ? s + pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) : s;
   }
-  function fmtDateTime(v) { var d = toDate(v); return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()); }
-  function isoDay(d) { d = toDate(d); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function fmtDateTime(v) { var d = tw(v); return (d.getUTCMonth() + 1) + '/' + d.getUTCDate() + ' ' + pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()); }
+  function isoDay(v) { var d = tw(v); return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()); }
   function daysLeft(due) {          // 以日曆天計算
     var a = toDate(isoDay(NOW)), b = toDate(isoDay(due));
     return Math.round((b - a) / 86400000);
@@ -219,7 +223,7 @@
     return base + '・還有 ' + n + ' 天';
   }
   function money(n) { return 'NT$ ' + Number(n || 0).toLocaleString('en-US'); }
-  function nowIso() { return new Date(NOW.getTime() + (Date.now() - BOOT)).toISOString(); }
+  function nowIso() { return twIso(new Date(NOW.getTime() + (Date.now() - BOOT))); }
   var BOOT = Date.now();
   function uid(p) { return (p || 'x') + Math.random().toString(36).slice(2, 9); }
 
@@ -233,7 +237,7 @@
     }
     return Number(e.hours) || 0;
   }
-  function weekKey(day) { var d = toDate(day); var m = new Date(d); m.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return isoDay(m); }
+  function weekKey(day) { return isoDay(new Date(toDate(day).getTime() - ((tw(day).getUTCDay() + 6) % 7) * 86400000)); }   // 該週的星期一
   function logStats(type, entries, def, role) {
     var R = PLAN_TYPES[type].log, rows = {}, issues = [], logged = 0, counted = 0, months = {};
     entries = (entries || []).slice().sort(function (a, b) { return (a.date + (a.start || '')).localeCompare(b.date + (b.start || '')); });
@@ -264,9 +268,11 @@
       });
       if (R.totalCap && counted > R.totalCap) { issues.push('已超過學期上限 ' + R.totalCap + ' 小時，超出部分不計入'); counted = R.totalCap; }
     } else {
-      var byWeek = {}, byMonth = {};
+      var byWeek = {}, byMonth = {}, lastEnd = {};
       entries.forEach(function (e) {
         var h = hoursOf(e);
+        if (lastEnd[e.date] && e.start < lastEnd[e.date]) { flag(e.id, '和同一天的另一筆時間重疊，同一段時間只能登錄一次'); h = 0; }
+        if (!lastEnd[e.date] || e.end > lastEnd[e.date]) lastEnd[e.date] = e.end;
         if (h > R.sessionCap) flag(e.id, '單次 ' + h + ' 小時，超過每次上限 ' + R.sessionCap + ' 小時，只認列 ' + R.sessionCap + ' 小時');
         h = Math.min(h, R.sessionCap);
         var w = weekKey(e.date), m = e.date.slice(0, 7), used = byWeek[w] || 0;
@@ -300,6 +306,21 @@
     return { logged: logged, counted: counted, rows: rows, issues: issues, tier: tier, amount: amount, months: months };
   }
 
+  /* 整個計畫的時數：逐項用各自的登錄期間與申請通過日計算再加總（核定金額、名冊、計畫總覽共用），
+     不能把紀錄併在一起直接算，否則申請通過前的時數會被算進去。states 不給就算全部紀錄。 */
+  function planLogStats(plan, states) {
+    var R = PLAN_TYPES[plan.type].log, out = { logged: 0, counted: 0, count: 0, issues: [], tier: null, amount: 0 };
+    if (!R) return null;
+    itemsOfPlan(plan.id).forEach(function (x) {
+      if (x.def.kind !== 'log' || (states && states.indexOf(x.state) < 0)) return;
+      var st = logStats(plan.type, x.log, x.def, plan.role);
+      out.logged += st.logged; out.counted += st.counted; out.count += (x.log || []).length;
+      out.issues = out.issues.concat(st.issues); out.tier = st.tier || out.tier; out.amount += st.amount;
+    });
+    if (R.semCap && out.counted > R.semCap) { out.amount = out.amount * R.semCap / out.counted; out.counted = R.semCap; }
+    return out;
+  }
+
   /* ---------- 送出前檢查：回傳還差什麼的清單（空陣列＝可以送出） ---------- */
   /* 送出前檢查：回傳結構化的缺漏清單 [{key, kind, msg, row}]。key 是表單欄位代號（或 'log'、'files'、'sign'、'opens'），
      kind 是 field／rows／file／log／sign／open；畫面依 key 捲到對應欄位，msg 直接顯示。前端即時提示與正式版後端驗證共用這一份規則。 */
@@ -307,6 +328,10 @@
     var def = item.def, out = [];
     function add(key, kind, msg, extra) { out.push(Object.assign({ key: key, kind: kind, msg: msg }, extra || {})); }
     if (def.opens && toDate(def.opens) > NOW) add('opens', 'open', fmtDate(def.opens, true) + ' 起才開放繳交');
+    if (def.stage !== '申請') {   // 申請還沒通過，後面的紀錄與成果都不能送
+      var app = db.items.filter(function (i) { return i.planId === item.planId && i.key === 'app'; })[0];
+      if (app && app.state !== 'approved') add('app', 'open', '申請通過後才能送出這個項目');
+    }
     if (def.kind === 'form') {
       FORMS[def.form].forEach(function (f) {
         var v = (item.data || {})[f.key];
@@ -335,7 +360,7 @@
     } else if (def.kind === 'log') {
       if (!(item.log || []).length) add('log', 'log', '至少登錄一筆學習紀錄');
       var st = logStats(item.plan.type, item.log, def, item.plan.role);
-      var badIds = Object.keys(st.rows).filter(function (id) { return st.rows[id].some(function (m) { return /字|說明|日期|時數為 0|不予認列/.test(m); }); });
+      var badIds = Object.keys(st.rows).filter(function (id) { return st.rows[id].some(function (m) { return /字|說明|日期|時數為 0|不予認列|重疊/.test(m); }); });
       if (badIds.length) add('log', 'log', '有 ' + badIds.length + ' 筆紀錄的內容字數、日期或時數不符規定', { entryIds: badIds });
     } else if (def.kind === 'upload') {
       if (!(item.files || []).length) add('files', 'file', '至少上傳一個檔案');
@@ -472,7 +497,7 @@
     function set(p, key, state, at, more) {
       var x = it(p, key); x.state = state;
       if (state !== 'todo' && state !== 'draft') x.submittedAt = at;
-      if (state === 'approved' || state === 'returned') x.reviewedAt = new Date(Math.min(toDate(at).getTime() + 15 * 3600000, NOW.getTime() - 3600000)).toISOString();
+      if (state === 'approved' || state === 'returned') x.reviewedAt = twIso(new Date(Math.min(toDate(at).getTime() + 15 * 3600000, NOW.getTime() - 3600000)));
       if (more) Object.assign(x, more);
       if (state !== 'todo' && state !== 'draft') x.thread.push({ by: 'student', action: 'submit', text: '', at: at });
       if (state === 'approved') x.thread.push({ by: 'office', action: 'approve', text: '', at: x.reviewedAt });
@@ -662,7 +687,7 @@
       var p = db.plans.filter(function (o) { return o.id === x.planId; })[0], d = ITEM_DEFS[p.type].filter(function (o) { return o.key === x.key; })[0];
       Object.defineProperty(x, 'def', { value: d, configurable: true, enumerable: false });
       if (!d.sup || ['submitted', 'approved', 'returned'].indexOf(x.state) < 0 || !p.mentor) return;
-      var at = new Date(toDate(x.submittedAt).getTime() - 2 * 3600000).toISOString();
+      var at = twIso(new Date(toDate(x.submittedAt).getTime() - 2 * 3600000));
       x.sign = { name: p.mentor.name, title: p.mentor.title, img: sigImg(p.mentor.name), at: at, method: x.key === 'log' ? '簽名連結' : '當面簽名', device: '',
         comment: d.signComment ? '學生依申請表規劃按時完成各項學習，成果報告結構完整、資料分析扎實，期末發表表達清楚，同意通過。' : '' };
       x.sign.hash = contentHash(x);
@@ -691,8 +716,8 @@
     // 示範：11 月中旬以前的兩筆辦公室已確認，另外兩筆還在待確認清單
     db0.awards.forEach(function (a) {
       if (a.review !== 'pending') return;
-      a.importedAt = '2026-11-28T09:00:00.000Z';
-      if (a.approvedAt < '2026-11-15') { a.review = 'ok'; a.reviewedAt = '2026-11-28T15:20:00.000Z'; }
+      a.importedAt = '2026-11-28T09:00';
+      if (a.approvedAt < '2026-11-15') { a.review = 'ok'; a.reviewedAt = '2026-11-28T15:20'; }
     });
   }
 
@@ -842,6 +867,19 @@
     x.state = 'returned'; x.reviewedAt = nowIso();
     x.thread.push({ by: by || 'office', action: 'return', text: String(text).trim(), at: x.reviewedAt }); touch(x); save(); return true;
   }
+  function reopen(id, reason) {   // 承辦撤銷通過（例如按錯）：退回審核中，並收回因此核定、還沒排入批次的勵學金
+    var x = item(id), why = String(reason || '').trim();
+    if (!x || x.state !== 'approved') return { ok: false, msg: '這個項目目前不是已通過' };
+    if (why.length < 2) return { ok: false, msg: '請寫撤銷的原因（學生看得到）' };
+    if (x.key === 'app' && itemsOfPlan(x.planId).some(function (o) { return o.def.stage !== '申請' && (o.state === 'submitted' || o.state === 'approved'); }))
+      return { ok: false, msg: '這個計畫已經有後續項目送出，不能撤銷申請；要先退回或撤銷那些項目' };
+    var rel = (db.awards || []).filter(function (a) { return a.planId === x.planId && (a.ref === x.id || a.ref === x.planId); });
+    if (rel.some(function (a) { return a.batchId; })) return { ok: false, msg: '相關的勵學金已排入撥款批次，要先從草稿批次移出；已送出納組的不能撤銷' };
+    db.awards = (db.awards || []).filter(function (a) { return rel.indexOf(a) < 0; });
+    x.state = 'submitted'; x.reviewedAt = null;
+    x.thread.push({ by: 'office', action: 'reopen', text: why.slice(0, 200), at: nowIso() });
+    touch(x); save(); return { ok: true, awardsRemoved: rel.length };
+  }
   function reset() { localStorage.removeItem(KEY); db = seed(); seedAwards(db); save(); }
 
 
@@ -873,8 +911,7 @@
     if (!items.length || !items.every(function (x) { return x.state === 'approved'; })) return made;
     var last = items.map(function (x) { return x.reviewedAt; }).sort().pop();
     if (T.log) {
-      var entries = []; items.forEach(function (x) { if (x.def.kind === 'log') entries = entries.concat(x.log); });
-      var st2 = logStats(p.type, entries, null, p.role);
+      var st2 = planLogStats(p);
       add(p.id, T.name + '（可認列 ' + st2.counted + ' 小時）', st2.amount, last, st2.counted);
     } else add(p.id, T.name, null, last);   // 博雅、共通職能：金額依當期規定，由承辦核定
     return made;
@@ -904,12 +941,14 @@
     }
     return out;
   }
-  // 辦公室確認各單位匯入的認列：ok＝通過，之後才能排入撥款批次；reject＝不認列，須寫原因（學生端看得到）
+  // 辦公室確認各單位匯入的認列：ok＝通過，之後才能排入撥款批次；reject＝不認列，須寫原因（學生端看得到）；reopen＝把不認列的恢復成待確認
   function reviewCredits(ids, decision, reason) {
     var why = String(reason || '').trim().slice(0, 200), n = 0;
     if (decision === 'reject' && why.length < 2) return 0;
     (db.awards || []).forEach(function (a) {
-      if (ids.indexOf(a.id) < 0 || a.review !== 'pending') return;
+      if (ids.indexOf(a.id) < 0) return;
+      if (decision === 'reopen') { if (a.review === 'rejected') { a.review = 'pending'; a.reviewedAt = null; delete a.rejectReason; n++; } return; }
+      if (a.review !== 'pending') return;
       if (decision === 'ok') { a.review = 'ok'; a.reviewedAt = nowIso(); n++; }
       else if (decision === 'reject') { a.review = 'rejected'; a.reviewedAt = nowIso(); a.rejectReason = why; n++; }
     });
@@ -921,13 +960,18 @@
   function setAwardAmount(id, amount) {
     var a = (db.awards || []).filter(function (o) { return o.id === id; })[0], n = Number(amount);
     if (!a || a.batchId || !(n >= 0) || n > 100000 || Math.round(n) !== n) return false;
-    a.amount = n; save(); return true;
+    a.amount = n; a.manual = true; save(); return true;
+  }
+  function clearAwardAmount(id) {   // 承辦核定的金額打錯時，排入批次前可以退回「金額待核定」重填；系統依規則算出的金額不能改
+    var a = (db.awards || []).filter(function (o) { return o.id === id; })[0];
+    if (!a || a.batchId || !a.manual) return false;
+    a.amount = null; delete a.manual; save(); return true;
   }
   function batches() { return (db.batches || []).slice().sort(function (a, b) { return String(b.month).localeCompare(String(a.month)); }); }
   function batch(id) { return (db.batches || []).filter(function (b) { return b.id === id; })[0] || null; }
   function batchTotal(b) { return (db.awards || []).filter(function (a) { return a.batchId === b.id; }).reduce(function (s, a) { return s + (a.amount || 0); }, 0); }
   function createBatch(month, awardIds, title) {   // month：歸屬月份 '2026-12'；title：自訂名稱（選填，例如「115-1 期末一次撥款」）
-    if (!/^\d{4}-\d{2}$/.test(month)) return null;
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return null;
     var list = (db.awards || []).filter(function (a) { return awardIds.indexOf(a.id) >= 0 && payable(a); });
     if (!list.length) return null;
     var auto = (Number(month.slice(0, 4)) - 1911) + ' 年 ' + Number(month.slice(5)) + ' 月勵學金';
@@ -979,7 +1023,7 @@
       var ref = 'ext:' + unit + ':' + r.ref;
       if ((db.awards || []).some(function (a) { return a.ref === ref; })) { out.skipped.push('第 ' + (i + 1) + ' 筆：已匯入過'); return; }
       db.awards.push({ id: uid('a'), studentId: s.id, planId: null, ref: ref, facet: r.facet || '其他', title: String(r.title || '').trim() || '外部認列',
-        amount: n, hours: null, approvedAt: r.date ? toDate(r.date).toISOString() : nowIso(), source: unit, batchId: null,
+        amount: n, hours: null, approvedAt: r.date ? r.date + 'T00:00' : nowIso(), source: unit, batchId: null,
         review: 'pending', importedAt: nowIso(), reviewedAt: null });
       out.added++;
     });
@@ -1186,9 +1230,7 @@
   function payoutRows(type) {
     return db.plans.filter(function (p) { return p.type === type; }).map(function (p) {
       var items = itemsOfPlan(p.id), s = student(p.studentId);
-      var logs = items.filter(function (x) { return x.def.kind === 'log'; });
-      var entries = []; logs.forEach(function (x) { if (x.state === 'approved' || x.state === 'submitted') entries = entries.concat(x.log); });
-      var T = PLAN_TYPES[type], st = T.log ? logStats(type, entries, null, p.role) : null;
+      var st = planLogStats(p, ['approved', 'submitted']);
       var ok = items.filter(function (x) { return x.state === 'approved'; }), done = ok.length === items.length, amount = null, days = null;
       if (p.type === 'peer') {   // 組伴按月核定：以已產生的勵學金為準
         var aw = (db.awards || []).filter(function (a) { return a.planId === p.id; });
@@ -1206,17 +1248,17 @@
   window.LX = {
     NOW: NOW, TERM: TERM, STORAGE_KEY: KEY, PLAN_TYPES: PLAN_TYPES, FORMS: FORMS, ITEM_DEFS: ITEM_DEFS, STAGES: STAGES, STATES: STATES,
     esc: esc, countChars: countChars, fmtDate: fmtDate, fmtDateTime: fmtDateTime, isoDay: isoDay, toDate: toDate,
-    daysLeft: daysLeft, dueText: dueText, money: money, hoursOf: hoursOf, logStats: logStats, missing: missing,
+    tw: tw, daysLeft: daysLeft, dueText: dueText, money: money, hoursOf: hoursOf, logStats: logStats, planLogStats: planLogStats, missing: missing,
     load: load, save: save, onChange: function (f) { subs.push(f); }, reset: reset,
     get db() { return db; }, student: student, teacher: teacher, plan: planById, item: item,
     plansOf: plansOf, itemsOfPlan: itemsOfPlan, itemsOfStudent: itemsOfStudent, allItems: allItems,
     displayState: displayState, stateMeta: stateMeta, isLate: isLate, editable: editable,
     saveDraft: saveDraft, submit: submit, withdraw: withdraw, addFile: addFile, removeFile: removeFile,
     upsertLog: upsertLog, removeLog: removeLog, comment: comment,
-    approve: approve, returnItem: returnItem, payoutRows: payoutRows,
+    approve: approve, returnItem: returnItem, reopen: reopen, payoutRows: payoutRows,
     contentHash: contentHash, signStatus: signStatus, signItem: signItem, clearSign: clearSign, createSignLink: createSignLink,
     signRequest: signRequest, signByToken: signByToken, mentorOf: mentorOf, missingBeforeSign: missingBeforeSign, missingDetail: missingDetail, MARK_SVG: MARK_SVG,
-    syncAwards: syncAwards, awards: awards, awardsFor: awardsFor, awardStatus: awardStatus, setAwardAmount: setAwardAmount,
+    syncAwards: syncAwards, awards: awards, awardsFor: awardsFor, awardStatus: awardStatus, setAwardAmount: setAwardAmount, clearAwardAmount: clearAwardAmount,
     payable: payable, creditHints: creditHints, reviewCredits: reviewCredits,
     batches: batches, batch: batch, batchTotal: batchTotal, checkBatch: checkBatch, createBatch: createBatch, markBatch: markBatch, removeFromBatch: removeFromBatch, deleteBatch: deleteBatch,
     importCredits: importCredits, accountOf: accountOf, SIS: SIS, fetchFromSIS: fetchFromSIS,

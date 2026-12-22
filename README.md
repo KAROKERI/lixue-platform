@@ -62,16 +62,17 @@
             └── assets/theme.js（共用日夜切換）
 ```
 
-- 畫面程式只透過 `window.LX` 讀寫資料。示範版存在瀏覽器的 localStorage；正式版把 `LX` 換成呼叫 API 的實作，畫面程式不用改。
+- 畫面程式只透過 `window.LX` 讀寫資料。示範版存在瀏覽器的 localStorage；正式版以同名函式改接 API：讀取由快取同步回傳，畫面不用改；寫入要等伺服器回應，呼叫的地方要加 `await`（見接入說明第六節）。
 - 後端規格放在 [`docs/`](docs/)：
-  - [`openapi.yaml`](docs/openapi.yaml)：53 個操作，OpenAPI 3.1。
+  - [`openapi.yaml`](docs/openapi.yaml)：63 個操作，OpenAPI 3.1。
   - [`schema.sql`](docs/schema.sql)：22 張 PostgreSQL 資料表（核心資料不硬刪；歷程、簽名、稽核只增不改）。
   - [`index.html`](docs/index.html)：接入說明，涵蓋學校 OAuth2、學生資訊網、生輔組名冊、博雅平台、出納組、各單位認列與活動推送。
 - 規則（時數上限、認列單位、簽名、開放與截止時間）與缺漏檢查（`LX.missingDetail`，回傳每個缺漏對應的欄位）只寫在 `data.js` 一處，前端用來即時提示；正式版由後端在送出時再驗證一次。
 
 ## 品質與測試
 
-- `_tests/audit.py`（Playwright）：三種角色 × 四種寬度（360、412、768、1280）× 淺色與深色，檢查橫向溢出、點擊目標至少 44px、字級至少 12px、Console 錯誤、禁用字眼；另有跨分頁 E2E，包括學生重送 → 承辦通過 → 學生端同步，以及簽名連結 → 老師手寫簽名 → 送出。
+- `_tests/audit.py`（Playwright）：三種角色 × 四種寬度（360、412、768、1280）× 淺色與深色，檢查橫向溢出、點擊目標至少 44px、字級至少 12px、Console 錯誤、禁用字眼；另有跨分頁 E2E，包括學生重送 → 承辦通過 → 學生端同步，以及簽名連結 → 老師手寫簽名 → 送出；認列規則與承辦更正流程的回歸檢查，並以日本時區確認截止日不會差一天。
+- `_tests/check_docs.py`（需要 `pip install pyyaml`）：API 規格的重複鍵、路徑參數、回應與引用檢查；文件寫的操作數與資料表數要和實際一致；資料層的每個寫入函式都要有對應的 API。
 - `_tests/edge_volume.py`：400 位學生、約 2,400 個項目的大量資料效能測試。
 - `_tests/edge_more.py`：瀏覽器儲存空間滿、WebKit（Safari 核心）主要流程、純鍵盤操作。
 - 中階手機條件（CPU 降速 4 倍、4G）下，首頁 FCP 約 0.44 秒；伺服器對文字檔做 gzip，學生端程式傳輸量約 55KB。

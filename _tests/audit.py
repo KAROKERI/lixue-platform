@@ -57,11 +57,11 @@ def static_checks():
     return bad
 
 
-def run(shots=None):
+def run(shots=None, part="all"):
     problems = static_checks()
     with sync_playwright() as p:
         br = p.chromium.launch(args=[f"--host-resolver-rules={RESOLVE}"] if RESOLVE else [])
-        for who, path, routes, key, val in [("學生", "/", STUDENT, "lx-student", "s01"),
+        for who, path, routes, key, val in [] if part == "flows" else [("學生", "/", STUDENT, "lx-student", "s01"),
                                             ("承辦", "/teacher/", OFFICE, "lx-teacher", "office")]:
             for w, h in WIDTHS:
                 for scheme in ["light", "dark"] if w in (412, 1280) else ["light"]:
@@ -89,7 +89,8 @@ def run(shots=None):
                     if errs:
                         problems.append(f"{who} {w} {scheme} Console 錯誤 {errs[:3]}")
                     ctx.close()
-        problems += e2e(br)
+        if part != "screens":
+            problems += e2e(br) + rules(br) + office_undo(br)
         br.close()
     return problems
 
@@ -134,6 +135,16 @@ def e2e(br):
         stu.wait_for_timeout(300)
         if stu.evaluate("LX.item('p2-log1112').state") != "approved":
             bad.append("E2E：學生分頁沒有同步到 approved")
+    # 申請還在審核時，後續項目要說明原因並能點到申請，不能顯示「可以送出」
+    pid = stu.evaluate("(() => { const a = LX.allItems().find(x => x.plan.type === 'cross' && x.plan.studentId === 's01' && x.key === 'app'); a.state = 'submitted'; LX.save(true); return a.planId; })()")
+    stu.goto(BASE + f"/#/item/{pid}-log"); stu.reload(); stu.wait_for_timeout(300)
+    go = stu.locator("[data-act='jump-missing'][data-mkey='app']")
+    if not go.count() or "所有必填項目都已完成" in stu.inner_text("main"):
+        bad.append("E2E：申請未通過時，學習紀錄頁沒有說明不能送出的原因")
+    else:
+        go.first.click(); stu.wait_for_timeout(300)
+        if not stu.evaluate("location.hash").endswith(pid + "-app"):
+            bad.append("E2E：點「申請通過後才能送出」沒有跳到申請")
     # 登入後的學生畫面不得有通往後台的連結
     stu.goto(BASE + "/#/"); stu.wait_for_timeout(300)
     if stu.evaluate("document.querySelectorAll('a[href*=\"teacher\"]').length") or "審核後台" in stu.inner_text("body"):
@@ -169,10 +180,85 @@ def e2e(br):
     return bad
 
 
+RULES = """() => {
+  const T = '這段紀錄寫了當天討論的題目、遇到的困難、怎麼一步一步解決，以及下次見面以前各自要先完成的練習，內容超過規定的最低字數，可以拿來測試時數的計算。';
+  const bad = [], eq = (name, got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(name + '：得到 ' + JSON.stringify(got) + '，應為 ' + JSON.stringify(want)); };
+  LX.reset();
+  const p = LX.db.plans.find(x => x.type === 'cross' && x.studentId === 's01'), app = LX.item(p.id + '-app'), log = LX.item(p.id + '-log');
+  app.state = 'submitted';
+  log.state = 'draft';
+  log.log = [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].map(d => ({ id: 'z' + d, date: '2026-11-' + String(d).padStart(2, '0'), hours: 3, text: T }));
+  eq('申請還沒通過，學習紀錄不能送出', LX.submit(log.id).ok, false);
+  LX.approve(app.id);
+  eq('申請通過前的時數不計入整個計畫', LX.planLogStats(LX.plan(p.id)).counted, 0);
+  const twice = [10, 14, 18, 22, 26].flatMap(d => [0, 1].map(k => ({ id: 'd' + d + k, date: '2026-10-' + d, start: '14:00', end: '15:00', text: T })));
+  eq('同一段時間登錄兩次只算一次（5 小時不滿一單位）', LX.logStats('peer', twice, { from: '2026-10-01', to: '2026-10-31' }, '輔導者').counted, 0);
+  eq('首尾相接不算重疊', LX.logStats('peer', [{ id: 'a', date: '2026-10-05', start: '14:00', end: '15:00', text: T }, { id: 'b', date: '2026-10-05', start: '15:00', end: '16:00', text: T }], { from: '2026-10-01', to: '2026-10-31' }, '輔導者').rows, {});
+  eq('截止時間以台灣時間顯示', LX.fmtDate('2026-12-10T23:59', true), '12/10（四）23:59');
+  eq('今天以台灣時間計算', LX.isoDay(LX.NOW), '2026-12-03');
+  eq('月份要在 1 到 12', !!LX.createBatch('2026-13', LX.awards().filter(LX.payable).slice(0, 1).map(a => a.id)), false);
+  LX.reset();
+  return bad;
+}"""
+
+
+def rules(br):
+    """認列規則的回歸檢查；換成其他時區的裝置，結果也要一樣。"""
+    bad = []
+    for tz in ("Asia/Taipei", "Asia/Tokyo", "America/New_York"):
+        ctx = br.new_context(timezone_id=tz)
+        pg = ctx.new_page()
+        pg.goto(BASE + "/")
+        bad += [f"規則（{tz}）{m}" for m in pg.evaluate(RULES)]
+        ctx.close()
+    return bad
+
+
+def office_undo(br):
+    """承辦按錯的補救：撤銷通過、恢復不認列、重新核定金額。"""
+    bad = []
+    ctx = br.new_context(viewport={"width": 412, "height": 915})
+    pg = ctx.new_page()
+    pg.goto(BASE + "/teacher/")
+    pg.evaluate("sessionStorage.setItem('lx-teacher','office'); LX.reset()")
+    iid = pg.evaluate("LX.awards().find(a => LX.payable(a) && LX.item(a.ref)).ref")
+    pg.goto(BASE + "/teacher/#/review/" + iid); pg.reload(); pg.wait_for_timeout(400)
+    pg.locator("summary", has_text="撤銷通過").click()
+    pg.locator("[data-act='reopen']").click(); pg.wait_for_timeout(300)
+    if pg.evaluate("id => LX.item(id).state", iid) != "approved":
+        bad.append("撤銷通過：沒寫原因也能撤銷")
+    pg.fill("#reopenWhy", "按錯項目"); pg.wait_for_timeout(700)
+    pg.locator("[data-act='reopen']").click(); pg.wait_for_timeout(400)
+    if pg.evaluate("id => [LX.item(id).state, LX.awards().some(a => a.ref === id)]", iid) != ["submitted", False]:
+        bad.append("撤銷通過：項目沒有回到審核中，或勵學金沒有收回")
+    paid = pg.evaluate("LX.awards().find(a => a.batchId && LX.item(a.ref)).ref")
+    if pg.evaluate("id => LX.reopen(id, '測試原因').ok", paid):
+        bad.append("撤銷通過：勵學金已排入批次仍可撤銷")
+    rej = pg.evaluate("(() => { const a = LX.awards().find(a => a.review === 'pending'); LX.reviewCredits([a.id], 'reject', '測試原因'); return a.id; })()")
+    amt = pg.evaluate("(() => { const a = LX.awards().find(a => a.amount == null); LX.setAwardAmount(a.id, 50); return a.id; })()")
+    pg.goto(BASE + "/teacher/#/payouts"); pg.reload(); pg.wait_for_timeout(400)
+    for act, aid, expr, name in [("revReopen", rej, "a.review === 'pending'", "恢復待確認"), ("clearAmt", amt, "a.amount == null", "重新核定")]:
+        b = pg.locator(f"[data-act='{act}'][data-id='{aid}']")
+        if not b.count():
+            bad.append(f"{name}：撥款頁找不到按鈕")
+            continue
+        pg.evaluate("document.querySelectorAll('details').forEach(d => d.open = true)")
+        b.first.click(); pg.wait_for_timeout(700)
+        if not pg.evaluate(f"id => LX.awards().filter(a => a.id === id).every(a => {expr})", aid):
+            bad.append(f"{name}：按了沒有作用")
+    m = pg.evaluate(MEASURE)
+    if m["overflow"] > 1 or m["small"]:
+        bad.append(f"撥款頁更正後版面有問題 {m}")
+    pg.evaluate("localStorage.clear()")
+    ctx.close()
+    return bad
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--shots")
+    ap.add_argument("--part", choices=["all", "screens", "flows"], default="all", help="兩段互不相依，可以同時跑")
     a = ap.parse_args()
-    probs = run(a.shots)
+    probs = run(a.shots, a.part)
     print(json.dumps(probs, ensure_ascii=False, indent=1) if probs else "全部通過")
     sys.exit(1 if probs else 0)

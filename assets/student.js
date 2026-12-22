@@ -180,11 +180,12 @@
   function fmtHHMM(isoStr) {
     var d = isoStr ? LX.toDate(isoStr) : LX.NOW;
     if (isNaN(d.getTime())) d = LX.NOW;
-    return pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+    d = LX.tw(d);
+    return pad2(d.getUTCHours()) + ':' + pad2(d.getUTCMinutes());
   }
   function shortMD(v) {
-    var d = LX.toDate(v);
-    return (d.getMonth() + 1) + '/' + d.getDate();
+    var d = LX.tw(v);
+    return (d.getUTCMonth() + 1) + '/' + d.getUTCDate();
   }
   function noticeCatTone(cat) {
     if (cat === '重要') return 'danger';
@@ -273,20 +274,12 @@
   function planLogSummary(plan, pItems) {
     var pt = LX.PLAN_TYPES[plan.type];
     if (!pt || !pt.log) return null;
-    var entries = [];
-    var logItems = [];
-    pItems.forEach(function (x) {
-      if (x.def.kind === 'log') {
-        logItems.push(x);
-        if (x.log) entries = entries.concat(x.log);
-      }
-    });
-    var st = LX.logStats(plan.type, entries, null, plan.role);
+    var st = LX.planLogStats(plan);
     return {
       counted: st.counted,
       logged: st.logged,
-      count: entries.length,
-      logItemCount: logItems.length,
+      count: st.count,
+      logItemCount: pItems.filter(function (x) { return x.def.kind === 'log'; }).length,
       st: st
     };
   }
@@ -1523,10 +1516,10 @@
   }
 
   function activityDateBox(start) {
-    var d = LX.toDate(start);
+    var d = LX.tw(start);
     return {
-      md: (d.getMonth() + 1) + '/' + d.getDate(),
-      wd: '週' + WEEKDAYS_ZH[d.getDay()]
+      md: (d.getUTCMonth() + 1) + '/' + d.getUTCDate(),
+      wd: '週' + WEEKDAYS_ZH[d.getUTCDay()]
     };
   }
 
@@ -1534,8 +1527,8 @@
     var s = LX.toDate(a.start);
     var e = LX.toDate(a.end || a.start);
     var sameDay = LX.isoDay(s) === LX.isoDay(e);
-    var sHM = pad2(s.getHours()) + ':' + pad2(s.getMinutes());
-    var eHM = pad2(e.getHours()) + ':' + pad2(e.getMinutes());
+    var sHM = fmtHHMM(s);
+    var eHM = fmtHHMM(e);
     if (sameDay) {
       if (full) {
         return LX.fmtDate(s, true) + (e > s ? ('–' + eHM) : '');
@@ -1560,8 +1553,7 @@
 
   function activityGroupKey(a) {
     var nowDay = LX.toDate(LX.isoDay(LX.NOW));
-    var thisMon = new Date(nowDay.getTime());
-    thisMon.setDate(thisMon.getDate() - ((thisMon.getDay() + 6) % 7));
+    var thisMon = new Date(nowDay.getTime() - ((LX.tw(nowDay).getUTCDay() + 6) % 7) * 86400000);
     var nextMon = new Date(thisMon.getTime() + 7 * 86400000);
     var afterNextMon = new Date(thisMon.getTime() + 14 * 86400000);
     var startDay = LX.toDate(LX.isoDay(a.start));
@@ -2950,6 +2942,7 @@
             } else {
               if (ev.action === 'approve') head = '勵學基金辦公室審核通過';
               else if (ev.action === 'return') head = '勵學基金辦公室 退回修改';
+              else if (ev.action === 'reopen') head = '勵學基金辦公室撤銷通過，重新審核';
               else head = '勵學基金辦公室 留言';
             }
             return (
@@ -2996,7 +2989,7 @@
   function getMissingDetail(item, dataOverride) {
     var probe = buildProbeItem(item, dataOverride);
     if (!LX.isOpen(probe)) return [];
-    return LX.missingDetail(probe).filter(function (m) { return m.kind !== 'open'; });
+    return LX.missingDetail(probe).filter(function (m) { return m.kind !== 'open' || m.key === 'app'; });
   }
 
   function renderMissingButtons(list) {
@@ -3106,6 +3099,7 @@
   }
 
   function jumpToMissingTarget(item, kind, key, slot, entryId) {
+    if (kind === 'open' && key === 'app') { location.hash = '#/item/' + encodeURIComponent(item.planId + '-app'); return; }
     var target = resolveMissingTarget(item, kind, key, slot, entryId);
     if (target) scrollAndFocus(target);
   }
@@ -3670,6 +3664,9 @@
         errors.push({ fieldId: 'sl-end', msg: '結束時間必須晚於開始時間' });
       } else if (LX.hoursOf(entry) <= 0) {
         errors.push({ fieldId: 'sl-end', msg: '時間間隔過短（換算為 0 小時，至少需 15 分鐘以上）' });
+      } else {
+        var same = (item.log || []).filter(function (o) { return o.id !== entry.id && o.date === entry.date && entry.start < o.end && o.start < entry.end; })[0];
+        if (same) errors.push({ fieldId: 'sl-start', msg: '這段時間已經登錄過（' + LX.fmtDate(same.date) + same.start + '–' + same.end + '），同一段時間只能登錄一次' });
       }
     }
 
@@ -3729,7 +3726,7 @@
     /* 即時呈現顯而易見的輸入錯誤（日期超出範圍、結束時間早於開始、換算為 0 小時），即使還沒按儲存也先提醒 */
     var liveErrors = shouldShowErr ? errors : errors.filter(function (er) {
       if (er.fieldId === 'sl-date' && entry.date) return true;
-      if ((er.fieldId === 'sl-end' || er.fieldId === 'sl-hours') && entry.start && entry.end) return true;
+      if ((er.fieldId === 'sl-start' || er.fieldId === 'sl-end' || er.fieldId === 'sl-hours') && entry.start && entry.end) return true;
       if (er.fieldId === 'sl-hours' && entry.hours <= 0) return true;
       return false;
     });
@@ -3772,7 +3769,7 @@
       var stBefore = LX.logStats(item.plan.type, base, item.def, item.plan.role);
       var rowMsgs = stAfter.rows[probeId] || [];
       rowMsgs.forEach(function (m) {
-        if (/字|說明|日期/.test(m)) return; // 硬性錯誤交由上方的紅字驗證區塊處理
+        if (/字|說明|日期|重疊/.test(m)) return; // 硬性錯誤交由上方的紅字驗證區塊處理
         if (warns.indexOf(m) < 0) warns.push(m + '（超出部分不計入，仍可儲存）');
       });
       stAfter.issues.forEach(function (m) {

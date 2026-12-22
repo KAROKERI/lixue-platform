@@ -41,17 +41,17 @@
 <div class="proto-bar">學生提案原型・非東海大學官方系統・所有資料皆為虛構</div>
 <main class="doc">
   <div class="doc-bar">
-    <p class="faint">東海大學 勵學基金平台・技術文件 v0.5（2026-12-17）</p>
+    <p class="faint">東海大學 勵學基金平台・技術文件 v0.6（2026-12-22）</p>
     <button type="button" class="theme-btn" id="doc-theme-btn" data-theme-toggle aria-label="切換為夜間模式" title="切換為夜間模式"></button>
   </div>
   <h1>後端接入說明</h1>
-  <p class="muted">給接手開發的系統工程師。這個示範站的前端已經完成：學生端、勵學基金辦公室後台、指導老師簽名頁，加上公告、延長收件、勵學金撥款。前端所有讀寫都集中在一個資料層 <code>window.LX</code>（<code>assets/data.js</code>），目前存在瀏覽器的 localStorage。正式上線時只要把 LX 換成呼叫下面的 API，畫面程式不必改。</p>
+  <p class="muted">給接手開發的系統工程師。這個示範站的前端已經完成：學生端、勵學基金辦公室後台、指導老師簽名頁，加上公告、延長收件、勵學金撥款。前端所有讀寫都集中在一個資料層 <code>window.LX</code>（<code>assets/data.js</code>），目前存在瀏覽器的 localStorage。正式上線時以同名函式改接下面的 API；讀取的部分畫面不必改，寫入的部分要改成等伺服器回應（見第六節）。</p>
 
   <div class="kpi">
-    <div><b>53</b><span>API 操作（OpenAPI 3.1）</span></div>
+    <div><b>63</b><span>API 操作（OpenAPI 3.1）</span></div>
     <div><b>22</b><span>資料表（PostgreSQL）</span></div>
     <div><b>7</b><span>外部系統介接點</span></div>
-    <div><b>1</b><span>要換掉的前端檔（data.js）</span></div>
+    <div><b>1</b><span>主要改接的前端檔（data.js）</span></div>
   </div>
   <div class="dl">
     <a class="btn primary" href="openapi.yaml">openapi.yaml</a>
@@ -150,7 +150,12 @@
   </ol>
 
   <h2 id="lx">六、前端怎麼接：把 LX 換成 API</h2>
-  <p>畫面程式（student.js、teacher.js、sign.js）只呼叫 <code>window.LX</code>，從不直接碰 localStorage。正式版新增一支 <code>api.js</code>，提供同名函式，改成呼叫 API，再把 HTML 裡的 <code>data.js</code> 換成它就好。規則函式（<code>logStats</code>、<code>missing</code>、<code>dueText</code>）前後端共用同一份邏輯：前端用來即時提示，後端在送出時再驗證一次。</p>
+  <p>畫面程式（student.js、teacher.js、sign.js）的業務資料都經過 <code>window.LX</code>，不自己存取 localStorage（只有導覽看過沒有這種介面設定例外）。正式版新增一支 <code>api.js</code>，提供同名函式，取代 HTML 裡的 <code>data.js</code>。規則函式（<code>logStats</code>、<code>missing</code>、<code>dueText</code>）前後端共用同一份邏輯：前端用來即時提示，後端在送出時再驗證一次。</p>
+  <p>示範站的 <code>LX</code> 是同步的，API 是非同步的，所以要分兩種情況處理：</p>
+  <ul>
+    <li><b>讀取</b>：登入後先抓回計畫、項目、公告和勵學金，放進 <code>LX.db</code> 同樣結構的快取，之後的讀取函式照樣同步回傳，畫面程式不用改。</li>
+    <li><b>寫入</b>：送出、簽名、審核、撥款都要等伺服器回應才算成功。三支畫面程式裡約 50 處呼叫寫入函式的地方要加上 <code>await</code>、處理中狀態和失敗提示。草稿自動儲存可以先更新快取、背景再送。</li>
+  </ul>
   <div class="table-wrap"><table>
     <thead><tr><th>前端（LX）</th><th>API</th><th>備註</th></tr></thead>
     <tbody>
@@ -169,12 +174,13 @@
       <tr><td><code>LX.approve</code>／<code>LX.returnItem</code></td><td><code>POST /items/{id}/approve|return</code></td><td>通過時同一交易核定勵學金</td></tr>
       <tr><td><code>LX.postNotice</code>／<code>LX.updateNotice</code>／<code>LX.deleteNotice</code></td><td><code>/office/notices…</code></td><td>同步寄學校信箱</td></tr>
       <tr><td><code>LX.extendDue</code>／<code>LX.clearDue</code>／<code>LX.pendingFor</code></td><td><code>/office/deadlines/{type}/{key}…</code></td><td></td></tr>
-      <tr><td><code>LX.reviewCredits</code>、<code>LX.setAwardAmount</code>、<code>LX.createBatch</code>、<code>LX.markBatch</code></td><td><code>/office/awards…</code>、<code>/office/batches…</code></td><td>每一步寫 audit_log</td></tr>
+      <tr><td><code>LX.reopen</code></td><td><code>POST /items/{id}/reopen</code></td><td>撤銷誤按的通過；勵學金還沒排入批次才可以，並同時作廢</td></tr>
+      <tr><td><code>LX.reviewCredits</code>、<code>LX.setAwardAmount</code>、<code>LX.clearAwardAmount</code>、<code>LX.createBatch</code>、<code>LX.markBatch</code></td><td><code>/office/awards…</code>、<code>/office/batches…</code></td><td>每一步寫 audit_log</td></tr>
       <tr><td><code>LX.importCredits</code></td><td><code>POST /integrations/credits</code></td><td>機器對機器，HMAC 簽章</td></tr>
       <tr><td><code>LX.onChange</code></td><td>Server-Sent Events <code>GET /me/events</code></td><td>取代示範站的 storage 事件</td></tr>
     </tbody>
   </table></div>
-  <pre>// api.js 範例：與 data.js 同名同參數，畫面程式不用改
+  <pre>// api.js 範例：與 data.js 同名同參數；寫入函式回傳 Promise，呼叫的地方要加 await
 async function call(method, path, body, etag) {
   const r = await fetch('/api/v1' + path, { method, credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf(), ...(etag ? { 'If-Match': etag } : {}) },
