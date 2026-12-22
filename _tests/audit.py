@@ -15,7 +15,7 @@ RESOLVE = os.environ.get("LIXUE_RESOLVE", "")   # 選用：Chromium --host-resol
 ROOT = Path(__file__).resolve().parent.parent
 WIDTHS = [(360, 780), (412, 915), (768, 1024), (1280, 800)]
 STUDENT = ["#/", "#/plan/p1", "#/plan/p2", "#/item/p1-log", "#/item/p2-log1112", "#/item/p3-eval", "#/item/p3-proof",
-           "#/item/p4-post", "#/item/p2-app", "#/item/p1-app", "#/all", "#/notices", "#/notice/n7", "#/help", "#/money", "#/activities", "#/activity/a2"]
+           "#/item/p4-post", "#/item/p2-app", "#/item/p1-app", "#/all", "#/apply", "#/notices", "#/notice/n7", "#/help", "#/money", "#/activities", "#/activity/a2"]
 OFFICE = ["#/", "#/students", "#/student/s01", "#/review/p1-app", "#/review/p3-proof", "#/review/p2-log1112", "#/report", "#/notices", "#/deadlines", "#/payouts", "#/activities"]
 
 MEASURE = r"""() => {
@@ -50,10 +50,12 @@ def static_checks():
     for pat in ["審核後台", "重設示範", "LX.reset"]:   # 學生端程式不該帶後台入口或重設資料的功能
         if pat in stu:
             bad.append(f"學生端出現「{pat}」")
-    alljs = "".join((ROOT / "assets" / f).read_text(encoding="utf-8") for f in ["data.js", "student.js", "teacher.js"])
+    alljs = "".join((ROOT / "assets" / f).read_text(encoding="utf-8") for f in ["data.js", "student.js", "teacher.js", "sign.js"])
     for pat in LABEL_WORDS + UNSAFE_JS:
         if pat in alljs:
             bad.append(f"出現禁用字「{pat}」")
+    pages = "".join((ROOT / f).read_text(encoding="utf-8") for f in ["sign.html", "docs/index.html"])
+    bad += [f"簽名頁或文件頁出現禁用字「{pat}」" for pat in LABEL_WORDS if pat in pages]
     return bad
 
 
@@ -71,7 +73,10 @@ def run(shots=None, part="all"):
                     errs = []
                     pg.on("console", lambda m: errs.append(m.text) if m.type == "error" else None)
                     pg.on("pageerror", lambda e: errs.append(str(e)))
-                    for r in routes:
+                    if who == "學生":   # 簽名頁不用登入，借學生的分頁產生一條示範連結
+                        pg.goto(BASE + "/")
+                        sign = "sign.html#t=" + pg.evaluate("LX.createSignLink('p6-log')")
+                    for r in routes + ([sign] if who == "學生" else []):
                         pg.goto(BASE + path + r)
                         pg.wait_for_timeout(250)
                         m = pg.evaluate(MEASURE)

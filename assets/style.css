@@ -33,7 +33,7 @@
   --accent-soft: #fff4e5;
   --accent-coral: #ff7a59;
   --on-accent: #ffffff;
-  --unread-bg: #d94826;
+  --unread-bg: #c63c1c;
 
   /* 語意色（顏色＋文字，皆具高對比） */
   --ok: #157347;
@@ -49,9 +49,9 @@
 
   /* 七組計畫標籤色（明亮好分辨，淺色底皆清晰） */
   --t1: #7c3aed;
-  --t2: #0277bd;
-  --t3: #c75b00;
-  --t4: #0d8255;
+  --t2: #0369a8;
+  --t3: #a84c00;
+  --t4: #0a7049;
   --t5: #557300;
   --t6: #c2286c;
   --t7: #3949c7;
@@ -122,7 +122,7 @@
     --accent-soft: #382711;
     --accent-coral: #ff9478;
     --on-accent: #221300;
-    --unread-bg: #f97352;
+    --unread-bg: #c8431f;
 
     --ok: #4ade80;
     --ok-soft: #133123;
@@ -186,7 +186,7 @@
   --accent-soft: #382711;
   --accent-coral: #ff9478;
   --on-accent: #221300;
-  --unread-bg: #f97352;
+  --unread-bg: #c8431f;
 
   --ok: #4ade80;
   --ok-soft: #133123;
@@ -1248,6 +1248,8 @@ dialog.sheet {
   width: 100%;
   max-width: 560px;
   max-height: 92vh;
+  max-height: 92dvh;
+  overflow: hidden;
   border-radius: var(--r-lg) var(--r-lg) 0 0;
   background: var(--surface);
   color: var(--ink);
@@ -1261,7 +1263,9 @@ dialog.sheet::backdrop {
   -webkit-backdrop-filter: blur(3px);
   backdrop-filter: blur(3px);
 }
-dialog.sheet[open] { animation: lx-sheet-in 0.24s var(--ease); }
+/* 標題與底部按鈕固定，只有中間內容捲動；矮螢幕手機的「儲存」才不會被切掉 */
+dialog.sheet[open] { display: flex; flex-direction: column; animation: lx-sheet-in 0.24s var(--ease); }
+dialog.sheet[open] > * { flex: none; }
 @keyframes lx-sheet-in {
   from { transform: translateY(24px); opacity: 0; }
   to { transform: none; opacity: 1; }
@@ -1291,8 +1295,9 @@ dialog.sheet[open] { animation: lx-sheet-in 0.24s var(--ease); }
 .sheet-body {
   padding: 18px 20px;
   overflow-y: auto;
-  max-height: calc(92vh - 140px);
 }
+dialog.sheet[open] > .sheet-body { flex: 1 1 auto; min-height: 0; }
+h1[tabindex="-1"]:focus { outline: none; }
 .sheet-foot {
   display: flex;
   gap: 10px;
@@ -1655,6 +1660,14 @@ table.table { width: 100%; border-collapse: collapse; font-size: 14px; }
   .topbar, .sidenav, .actionbar, .btn, .iconbtn, .theme-btn, .theme-corner, .skip-btn, .search {
     display: none !important;
   }
+  :root, :root[data-theme="dark"], :root:not([data-theme="light"]) {   /* 夜間模式列印也用淺色 */
+    --ground: #ffffff; --surface: #ffffff; --raised: #ffffff; --sunken: #f1f1f1; --surface-2: #ffffff;
+    --line: #bbbbbb; --line-strong: #888888; --ink: #000000; --ink-2: #222222; --ink-3: #444444; --brand-ink: #1942b8;
+    --ok: #157347; --ok-soft: #ffffff; --info: #0b63b8; --info-soft: #ffffff; --warn: #9a5b00; --warn-soft: #ffffff;
+    --danger: #c82333; --danger-soft: #ffffff; --neutral-soft: #ffffff;
+    --t1: #7c3aed; --t2: #0369a8; --t3: #a84c00; --t4: #0a7049; --t5: #557300; --t6: #c2286c; --t7: #3949c7;
+    color-scheme: light;
+  }
   body { background: #fff !important; color: #000 !important; }
   .card, .list, .table-wrap, .hero-banner {
     box-shadow: none !important;
@@ -1663,4 +1676,12 @@ table.table { width: 100%; border-collapse: collapse; font-size: 14px; }
   .hero-banner { background: #fff !important; color: #000 !important; }
   .hero-banner h1, .hero-sub, .hero-chip { color: #000 !important; }
   .page { padding: 0; max-width: none; }
+  /* 後台：側欄收起後內容要用滿整張紙，表格不能被捲動框切掉 */
+  .shell { display: block; }
+  .chips { display: none !important; }
+  .table-wrap { overflow: visible !important; }
+  .table { font-size: 12px; }
+  .table th, .table td { padding: 6px 8px; white-space: normal; word-break: keep-all; }
+  .table .nowrap { white-space: normal; }
+  .table tr { break-inside: avoid; }
 }

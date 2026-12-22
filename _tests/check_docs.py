@@ -10,7 +10,10 @@ METHODS = ("get", "post", "put", "patch", "delete")
 WRITES = """saveDraft submit withdraw addFile removeFile upsertLog removeLog comment approve returnItem reopen
 signItem clearSign createSignLink signByToken fetchFromSIS toggleSaved markRead markAllRead postNotice updateNotice
 deleteNotice extendDue clearDue postActivity deleteActivity setAwardAmount clearAwardAmount reviewCredits createBatch
-markBatch removeFromBatch deleteBatch importCredits""".split()
+markBatch removeFromBatch deleteBatch importCredits createPlan cancelPlan restoreFile restoreLog""".split()
+# 這些操作不需要帶內容，網址本身就說完了；其他會改資料的操作都要寫清楚要傳什麼
+NO_BODY = {"/auth/logout", "/items/{itemId}/withdraw", "/me/notices/read-all", "/notices/{noticeId}/read", "/me/activities/{activityId}/save",
+           "/items/{itemId}/files/{fileId}/restore"}
 
 
 class Strict(yaml.SafeLoader):
@@ -52,6 +55,8 @@ def main():
                       for p in node.get("parameters", []) + op.get("parameters", [])]
             if {p["name"] for p in params if p["in"] == "path"} != need:
                 bad.append(f"{m} {path} 的路徑參數沒宣告齊")
+            if m in ("post", "put", "patch") and path not in NO_BODY and not op.get("requestBody"):
+                bad.append(f"{m} {path} 沒寫要傳什麼內容")
             if not op.get("responses"):
                 bad.append(f"{m} {path} 沒有 responses")
             for code, r in (op.get("responses") or {}).items():

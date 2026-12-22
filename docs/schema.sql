@@ -3,7 +3,8 @@
 -- 原則：
 --   1. 個資最小化：身分證字號與完整撥款帳號留在東海學生資訊網，產生出納清冊時才由後端即時查詢、不落地；
 --      本平台只存銀行代號與帳號末四碼（payout_accounts），也不存勵學身分的認定原因。
---   2. 核心資料不硬刪：plans、items 以 archived_at 封存；歷程（item_events）、簽名（signatures）、稽核（audit_log）只增不改。
+--   2. 核心資料不硬刪：plans、items 以 archived_at 封存；歷程（item_events）、稽核（audit_log）只增不改；
+--      簽名（signatures）不能刪除，只能填入一次作廢時間 revoked_at。
 --      因此相關外鍵一律 ON DELETE RESTRICT，避免刪除主資料時把稽核證據一起刪掉。
 --   3. 簽名綁定內容的 SHA-256；簽名者的身分驗證另見 sign_links（由系統寄到校內信箱）。
 
@@ -41,7 +42,7 @@ CREATE TABLE staff (                          -- 後台使用者：勵學基金�
 -- ============ 計畫與應繳項目 ============
 CREATE TYPE item_state AS ENUM ('todo', 'draft', 'submitted', 'approved', 'returned');
 
-CREATE TABLE item_defs (                      -- 每學期的應繳項目設定（對應 data.js ITEM_DEFS）
+CREATE TABLE item_defs (                      -- 每學期的應繳項目設定（對應 data.js ITEM_DEFS；填寫說明 hint 與外部連結 url 屬於畫面文字，留在程式裡）
   term          varchar(6) NOT NULL,
   plan_type     text       NOT NULL,          -- practice／cross／peer／liberal／ucan／common
   key           text       NOT NULL,          -- app／log／eval／proof／pre／post…
@@ -55,7 +56,10 @@ CREATE TABLE item_defs (                      -- 每學期的應繳項目設定�
   sign_comment_required boolean NOT NULL DEFAULT false,
   amount        integer,                      -- 樂學培育每一輪的固定金額
   after_key     text,                         -- 期末輪要與哪一輪比對（ucan.post → pre）
-  PRIMARY KEY (term, plan_type, key)
+  log_from      date,                         -- 學習紀錄的登錄期間：期間外不認列，組伴 10 月與 11–12 月也靠它分開
+  log_to        date,
+  PRIMARY KEY (term, plan_type, key),
+  CHECK (CASE WHEN kind = 'log' THEN log_from IS NOT NULL AND log_to IS NOT NULL AND log_to >= log_from ELSE log_from IS NULL AND log_to IS NULL END)
 );
 
 CREATE TABLE due_overrides (                  -- 承辦延長收件（LX.extendDue）
@@ -63,6 +67,7 @@ CREATE TABLE due_overrides (                  -- 承辦延長收件（LX.extendD
   plan_type  text       NOT NULL,
   key        text       NOT NULL,
   due_at     timestamptz NOT NULL,
+  notice_id  uuid,                            -- 同時發布的延長公告；再次延長或恢復原截止時一起撤下（外鍵在 notices 之後補上）
   created_by varchar(20) REFERENCES staff,
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (term, plan_type, key),
@@ -108,7 +113,7 @@ CREATE TABLE log_entries (                    -- 學習紀錄（時數規則在�
   updated_at timestamptz NOT NULL DEFAULT now(),
   -- 組伴記起訖、其他記時數，兩者擇一。CHECK 遇到 NULL 會放行，所以每個分支都要明寫 IS NOT NULL
   CHECK ((hours IS NULL AND start_time IS NOT NULL AND end_time IS NOT NULL AND end_time > start_time)
-      OR (start_time IS NULL AND end_time IS NULL AND hours IS NOT NULL AND hours > 0))
+      OR (start_time IS NULL AND end_time IS NULL AND hours IS NOT NULL AND hours > 0 AND hours <= 24))
 );
 
 CREATE TABLE files (                          -- 上傳檔放物件儲存（S3 相容或校內 NAS），這裡只存中繼資料
@@ -121,7 +126,8 @@ CREATE TABLE files (                          -- 上傳檔放物件儲存（S3 �
   object_key  text NOT NULL,
   sha256      bytea NOT NULL,
   scan_status text NOT NULL DEFAULT 'pending' CHECK (scan_status IN ('pending', 'clean', 'infected')),
-  uploaded_at timestamptz NOT NULL DEFAULT now()
+  uploaded_at timestamptz NOT NULL DEFAULT now(),
+  deleted_at  timestamptz                     -- 學生移除時先標記，短時間內可以復原；到期後由排程刪除實際檔案
 );
 
 CREATE TABLE item_events (                    -- 歷程與稽核：只增不改（對應前端 x.thread）
@@ -167,6 +173,14 @@ CREATE TABLE signatures (
   revoked_at     timestamptz                  -- 學生清除或內容變更後重簽時填入；舊簽名保留供稽核
 );
 CREATE UNIQUE INDEX one_active_signature ON signatures (item_id) WHERE revoked_at IS NULL;
+CREATE FUNCTION signatures_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' OR OLD.revoked_at IS NOT NULL OR (to_jsonb(NEW) - 'revoked_at') <> (to_jsonb(OLD) - 'revoked_at') THEN
+    RAISE EXCEPTION '簽名是稽核證據，只能填入作廢時間，不能修改或刪除';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER signatures_guard BEFORE UPDATE OR DELETE ON signatures FOR EACH ROW EXECUTE FUNCTION signatures_guard();
 
 CREATE TABLE sign_links (                     -- 一次性簽名連結；只存 token 的雜湊。連結由系統寄到老師的校內信箱，學生拿不到
   token_sha256 bytea PRIMARY KEY,
@@ -194,6 +208,7 @@ CREATE TABLE notices (
   edited_at    timestamptz,
   deleted_at   timestamptz
 );
+ALTER TABLE due_overrides ADD FOREIGN KEY (notice_id) REFERENCES notices;
 CREATE TABLE notice_reads (
   notice_id  uuid REFERENCES notices ON DELETE CASCADE,
   student_no varchar(12) REFERENCES students,
@@ -218,7 +233,8 @@ CREATE TABLE activities (
   reward       text,                          -- 可認列的內容說明
   for_types    text[],                        -- 推薦給哪些計畫的學生；NULL＝全部勵學生
   description  text,
-  created_at   timestamptz NOT NULL DEFAULT now()
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  CHECK (ends_at IS NULL OR ends_at >= starts_at)
 );
 CREATE TABLE activity_saves (
   activity_id uuid REFERENCES activities ON DELETE CASCADE,
@@ -240,7 +256,7 @@ CREATE TABLE payout_accounts (                -- 撥款帳戶顯示用快取：�
 CREATE TABLE batches (                        -- 撥款批次（依出納組作業方式分批或期末一次）：draft →（最後確認）sent → paid
   batch_id      uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   title         text NOT NULL,                -- 可自訂，例如「115-1 期末一次撥款」
-  month         char(7),                      -- 歸屬月份（選填，會計用），例如 2026-12
+  month         char(7) CHECK (month ~ '^\d{4}-(0[1-9]|1[0-2])$'),   -- 歸屬月份（選填，會計用），例如 2026-12
   status        text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'sent', 'paid')),
   created_by    varchar(20) REFERENCES staff,
   created_at    timestamptz NOT NULL DEFAULT now(),
@@ -250,7 +266,8 @@ CREATE TABLE batches (                        -- 撥款批次（依出納組作�
   confirm_total integer,
   sent_at       timestamptz,
   paid_at       date,
-  CHECK (status = 'draft' OR (confirmed_by IS NOT NULL AND sent_at IS NOT NULL))
+  CHECK (status = 'draft' OR (confirmed_by IS NOT NULL AND sent_at IS NOT NULL)),
+  CHECK ((status = 'paid') = (paid_at IS NOT NULL))
 );
 
 CREATE TABLE awards (                         -- 勵學金（本平台審核通過自動核定；外部單位匯入者須經辦公室確認）
@@ -276,6 +293,18 @@ CREATE TABLE awards (                         -- 勵學金（本平台審核通�
 CREATE UNIQUE INDEX awards_ref ON awards (ref) WHERE voided_at IS NULL;   -- 冪等鍵：同一來源只能有一筆有效的勵學金；作廢後重新通過可以再核定
 CREATE INDEX awards_review ON awards (imported_at) WHERE review = 'pending';
 CREATE INDEX awards_unbatched ON awards (approved_at) WHERE batch_id IS NULL AND voided_at IS NULL;
+
+CREATE FUNCTION awards_guard() RETURNS trigger LANGUAGE plpgsql AS $$   -- 已送出納組的批次：裡面的勵學金不能改、不能加、不能移出
+DECLARE b uuid[] := '{}';
+BEGIN
+  IF TG_OP <> 'INSERT' THEN b := b || OLD.batch_id; END IF;
+  IF TG_OP <> 'DELETE' THEN b := b || NEW.batch_id; END IF;
+  IF EXISTS (SELECT 1 FROM batches WHERE batch_id = ANY (b) AND status <> 'draft') THEN
+    RAISE EXCEPTION '批次已送出納組，裡面的勵學金不能再變更';
+  END IF;
+  RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+END $$;
+CREATE TRIGGER awards_guard BEFORE INSERT OR UPDATE OR DELETE ON awards FOR EACH ROW EXECUTE FUNCTION awards_guard();
 
 CREATE TABLE credit_sources (                 -- 可呼叫匯入 API 的外部單位；金鑰放金鑰管理服務，這裡只存參照
   unit        text PRIMARY KEY,

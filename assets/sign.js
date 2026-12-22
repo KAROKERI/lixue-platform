@@ -10,6 +10,7 @@
   var padCtrl = null;
   var submitting = false;
   var currentToken = '';
+  var seenHash = '';        // 老師畫面上這一版內容的雜湊；簽名只能綁定看過的內容
   var completedInfo = null; // { studentName, planName, itemTitle, signerName, at, img }
 
   var CHECK_ICON = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
@@ -216,6 +217,7 @@
         '<div class="card" style="text-align:center;padding:32px 20px;margin-top:12px">' +
           '<h1>這個簽名連結已失效</h1>' +
           '<p class="muted wrap" style="margin-top:10px">這個簽名連結已失效或已使用，請同學重新產生連結。</p>' +
+          '<p class="faint wrap" style="margin-top:10px">示範站的資料只存在產生連結的那個瀏覽器，換一台裝置或另一個瀏覽器開啟，都會看到這個畫面；正式版沒有這個限制。</p>' +
         '</div>' +
       '</main>';
   }
@@ -284,6 +286,7 @@
       return;
     }
     document.title = item.student.name + '・' + item.def.title + '｜指導老師簽名';
+    seenHash = LX.contentHash(item);
 
     var mt = LX.mentorOf(item.plan);
     var initName = (mt && mt.name) || (item.sign && item.sign.name) || '';
@@ -360,6 +363,25 @@
     updateFormState(item);
   }
 
+  /* 老師開著頁面時學生改了內容：換成最新內容並要求重簽，已填的姓名與評語留著 */
+  function refreshContent(msg) {
+    var keep = {};
+    ['sg-name', 'sg-title', 'sg-comment'].forEach(function (id) { var el = document.getElementById(id); if (el) keep[id] = el.value; });
+    render();
+    Object.keys(keep).forEach(function (id) { var el = document.getElementById(id); if (el) el.value = keep[id]; });
+    var it = currentToken ? LX.signRequest(currentToken) : null, grid = document.getElementById('sg-grid');
+    if (!it || !grid) return;
+    updateFormState(it);
+    grid.insertAdjacentHTML('beforebegin', '<div class="callout warn wrap" id="sg-changed" role="alert" style="margin-top:14px">' + LX.esc(msg) + '</div>');
+    window.scrollTo(0, 0);
+  }
+  LX.onChange(function () {
+    if (submitting || completedInfo || !currentToken) return;
+    var it = LX.signRequest(currentToken);
+    if (!it) render();
+    else if (LX.contentHash(it) !== seenHash) refreshContent('學生剛才修改了內容，下面已換成最新版本，請重新看過再簽名。');
+  });
+
   appEl.addEventListener('click', function (e) {
     var el = e.target.closest('[data-act]');
     if (!el) return;
@@ -430,8 +452,11 @@
           title: title,
           comment: comment,
           img: imgData,
+          seen: seenHash,
           device: window.LXSignPad ? LXSignPad.deviceDesc() : ''
         });
+        if (res.changed) { refreshContent(res.msg); return; }
+        if (res.ok && LX.saveFailed()) { res = { ok: false, msg: '簽名沒有存下來：這個瀏覽器的儲存空間已滿或被封鎖。請清出空間或改用一般視窗，重新開啟連結再簽。' }; }
         if (res.ok) {
           var savedItem = LX.item(item.id);
           completedInfo = {

@@ -192,6 +192,7 @@
 
   var toastEl = null, toastTimer = null;
   function toast(msg) {
+    if (LX.saveFailed()) msg = '這次的變更沒有存下來：瀏覽器儲存空間已滿或被封鎖，重新整理後會消失';
     if (toastEl) toastEl.remove();
     clearTimeout(toastTimer);
     toastEl = document.createElement('div');
@@ -590,9 +591,13 @@
     }
     return s;
   }
+  /* 匯入的勵學金：approvedAt 是活動日，核定日是辦公室按下通過的那天；本平台審核的兩者相同 */
+  function okDay(a) { return !a.review ? LX.fmtDate(a.approvedAt) : (a.review === 'ok' && a.reviewedAt ? LX.fmtDate(a.reviewedAt) : '—'); }
+  function actDay(a) { return a.review ? '<div class="faint">活動日 ' + esc(LX.fmtDate(a.approvedAt)) + '</div>' : ''; }
   function studentAwardsHtml(sid) {
     var list = LX.awardsFor(sid), acc = LX.accountOf(sid);
-    var totalAmt = list.filter(function (a) { return a.review !== 'rejected'; }).reduce(function (s, a) { return s + (a.amount || 0); }, 0);
+    var waitCnt = list.filter(function (a) { return a.review === 'pending'; }).length;
+    var totalAmt = list.filter(function (a) { return a.review !== 'rejected' && a.review !== 'pending'; }).reduce(function (s, a) { return s + (a.amount || 0); }, 0);
     var paidAmt = list.filter(function (a) { return a.status && a.status.key === 'paid'; }).reduce(function (s, a) { return s + (a.amount || 0); }, 0);
     var pendCnt = list.filter(function (a) { return a.amount == null; }).length;
     var accHtml = acc
@@ -606,12 +611,12 @@
       '<p class="muted wrap" style="margin-top:8px">' + accHtml + '</p>' +
       '<p class="faint wrap" style="margin-top:4px">個人資料與撥款帳戶如有異動，請學生至東海學生資訊網更正。</p>' +
       (list.length ? '<p class="faint num" style="margin-top:6px">共 ' + list.length + ' 筆・已核定合計 ' + esc(LX.money(totalAmt)) +
-        '（已入帳 ' + esc(LX.money(paidAmt)) + '）' + (pendCnt ? '・另有 ' + pendCnt + ' 筆待核定金額' : '') + '</p>' : '') +
+        '（已入帳 ' + esc(LX.money(paidAmt)) + '）' + (pendCnt ? '・另有 ' + pendCnt + ' 筆待核定金額' : '') + (waitCnt ? '・另有 ' + waitCnt + ' 筆單位匯入待確認，未計入' : '') + '</p>' : '') +
       '</div>';
     if (!list.length) return h + '<div class="empty">目前尚無勵學金紀錄</div></section>';
     var rows = list.map(function (a) {
-      return '<tr><td><b>' + esc(a.facet) + '</b></td><td class="wrap" style="min-width:160px">' + esc(a.title) + '</td>' +
-        '<td class="nowrap">' + esc(LX.fmtDate(a.approvedAt)) + '</td>' +
+      return '<tr><td style="min-width:7.5em"><b>' + esc(a.facet) + '</b></td><td class="wrap" style="min-width:160px">' + esc(a.title) + actDay(a) + '</td>' +
+        '<td class="nowrap">' + esc(okDay(a)) + '</td>' +
         '<td class="num nowrap">' + (a.amount != null ? '<b>' + esc(LX.money(a.amount)) + '</b>' : badge('warn', '待核定')) + '</td>' +
         '<td class="nowrap">' + esc(a.source) + '</td>' +
         '<td class="nowrap">' + badge(a.status.tone, a.status.label) + '</td></tr>';
@@ -851,7 +856,7 @@
       h += '<div class="callout ok">已通過・' + esc(x.reviewedAt ? LX.fmtDateTime(x.reviewedAt) : '') + '</div>' +
         '<details class="rej" style="margin-top:10px"><summary class="btn small" style="list-style:none">撤銷通過</summary>' +
         '<div class="field" style="margin-top:10px"><label class="label" for="reopenWhy">撤銷原因（學生看得到）</label>' +
-        '<p class="help">會回到「審核中」，並收回因此核定、還沒排入批次的勵學金。</p>' +
+        '<p class="help">會回到「審核中」，並收回因此核定、還沒排入批次的勵學金。' + (x.key === 'app' && LX.PLAN_TYPES[x.plan.type].log ? '直接恢復通過會沿用原本的通過日；若改成退回，學生重送後要用新的通過日重新起算時數。' : '') + '</p>' +
         '<input class="input" type="text" id="reopenWhy" maxlength="200" data-draft="ro:' + esc(id) + '" value="' + esc(dv('ro:' + id)) + '"></div>' +
         '<button type="button" class="btn small danger" style="margin-top:8px" data-act="reopen" data-id="' + esc(id) + '">確定撤銷</button></details>';
     } else if (st === 'returned') {
@@ -946,6 +951,7 @@
     var x = LX.item(id);
     if (!x) return { title: '找不到項目', html: msgPage('找不到這個項目', '項目可能已被移除。', '#/', '回待處理') };
     var idx = -1;
+    ui.seen = { id: id, at: x.submittedAt };   // 承辦看到的是哪一次送出，按通過或退回時要對得上
     q.forEach(function (o, i) { if (o.id === id) idx = i; });
     var s = x.student, sb = shownSubmitted(x), late = sb && LX.isLate(x), T = LX.PLAN_TYPES[x.plan.type];
     var subStatus = sb ? esc(LX.fmtDateTime(sb)) + ' 送出' : (wasWithdrawn(x) ? '學生已撤回修改中' : '尚未送出');
@@ -1223,7 +1229,7 @@
       var s = LX.student(a.studentId) || { id: a.studentId, name: a.studentId, no: '' };
       var href = '#/student/' + encodeURIComponent(s.id);
       return '<tr><td><a href="' + href + '" style="color:inherit;text-decoration:none">' + stuCell(s) + '</a></td>' +
-        '<td>' + esc(a.facet) + '</td><td class="wrap" style="min-width:150px">' + esc(a.title) + '</td>' +
+        '<td style="min-width:7.5em">' + esc(a.facet) + '</td><td class="wrap" style="min-width:150px">' + esc(a.title) + '</td>' +
         '<td class="nowrap">' + esc(LX.fmtDate(a.approvedAt)) + '</td>' +
         '<td><div class="row" style="gap:6px;flex-wrap:nowrap">' +
         '<input class="input num" type="number" min="0" max="100000" step="1" inputmode="numeric" id="amt-' + esc(a.id) + '" data-draft="amt:' + esc(a.id) + '" placeholder="0–100000" aria-label="' + esc(s.name + ' ' + a.title) + ' 核定金額" style="width:132px;min-height:38px;padding:6px 10px" value="' + esc(dv('amt:' + a.id)) + '">' +
@@ -1242,10 +1248,10 @@
       var href = '#/student/' + encodeURIComponent(s.id);
       return '<tr><td style="width:40px"><input type="checkbox" data-pay-id="' + esc(a.id) + '" data-amt="' + (a.amount || 0) + '" aria-label="選取 ' + esc(s.name + ' ' + a.title) + '"' + (ui.paySel[a.id] ? ' checked' : '') + ' style="width:18px;height:18px;vertical-align:middle;accent-color:var(--brand);cursor:pointer"></td>' +
         '<td><a href="' + href + '" style="color:inherit;text-decoration:none">' + stuCell(s) + '</a></td>' +
-        '<td>' + esc(a.facet) + '</td><td class="wrap" style="min-width:160px">' + esc(a.title) + '</td>' +
-        '<td class="nowrap">' + esc(LX.fmtDate(a.approvedAt)) + '</td>' +
+        '<td style="min-width:7.5em">' + esc(a.facet) + '</td><td class="wrap" style="min-width:160px">' + esc(a.title) + actDay(a) + '</td>' +
+        '<td class="nowrap">' + esc(okDay(a)) + '</td>' +
         '<td class="num nowrap"><b>' + esc(LX.money(a.amount)) + '</b>' + (a.manual ? '<div><button type="button" class="btn small" style="margin-top:4px" data-act="clearAmt" data-id="' + esc(a.id) + '">重新核定</button></div>' : '') + '</td>' +
-        '<td class="nowrap">' + (a.source === '本平台審核' ? badge('neutral', a.source) : badge('info', a.source)) + '</td></tr>';
+        '<td class="nowrap">' + (a.source === '本平台審核' ? badge('neutral', a.source) : badge('info', a.source) + '<div><button type="button" class="btn small" style="margin-top:4px" data-act="revReopen" data-id="' + esc(a.id) + '">退回待確認</button></div>') + '</td></tr>';
     }).join('');
     var curMonth = dv('payMonth', '2026-12');
     h += '<section class="section"><div class="section-head"><h2>待排入批次</h2><span class="faint num">' + ready.length + ' 筆・合計 ' + esc(LX.money(readySum)) + '</span></div>' +
@@ -1275,8 +1281,12 @@
         }
         actHtml += '<button type="button" class="btn small primary" data-act="batchSend" data-id="' + esc(b.id) + '"' + (bItems.length ? '' : ' disabled') + '>送出納組</button>';
       } else if (b.status === 'sent') {
-        actHtml += '<input class="input" type="date" id="paidDate-' + esc(b.id) + '" data-draft="pd:' + esc(b.id) + '"' + (sentDay ? ' min="' + esc(sentDay) + '"' : '') + ' aria-label="' + esc(b.title) + ' 入帳日期" value="' + esc(defDay) + '" style="width:auto;max-width:100%;min-height:38px;padding:6px 10px;font-size:16px">' +
+        actHtml += '<input class="input" type="date" id="paidDate-' + esc(b.id) + '" data-draft="pd:' + esc(b.id) + '"' + (sentDay ? ' min="' + esc(sentDay) + '"' : '') + ' max="' + esc(LX.isoDay(LX.NOW)) + '" aria-label="' + esc(b.title) + ' 入帳日期" value="' + esc(defDay) + '" style="width:auto;max-width:100%;min-height:38px;padding:6px 10px;font-size:16px">' +
           '<button type="button" class="btn small ok" data-act="batchPaid" data-id="' + esc(b.id) + '">登錄入帳日</button>';
+      } else {
+        actHtml += '<details class="rej"><summary class="btn small" style="list-style:none">更正入帳日</summary><div class="row" style="gap:6px;margin-top:8px">' +
+          '<input class="input" type="date" id="paidDate-' + esc(b.id) + '" data-draft="pd:' + esc(b.id) + '" min="' + esc(sentDay) + '" max="' + esc(LX.isoDay(LX.NOW)) + '" aria-label="' + esc(b.title) + ' 更正入帳日期" value="' + esc(dv('pd:' + b.id, b.paidAt)) + '" style="width:auto;max-width:100%;min-height:38px;padding:6px 10px;font-size:16px">' +
+          '<button type="button" class="btn small" data-act="batchPaid" data-id="' + esc(b.id) + '">儲存</button></div></details>';
       }
       actHtml += '<button type="button" class="btn small" data-act="batchCsv" data-id="' + esc(b.id) + '"' + (bItems.length ? '' : ' disabled') + '>匯出 CSV</button>';
 
@@ -1285,7 +1295,7 @@
         var acc = LX.accountOf(a.studentId);
         var href = '#/student/' + encodeURIComponent(s.id);
         return '<tr><td><a href="' + href + '" style="color:inherit;text-decoration:none">' + stuCell(s) + '</a></td>' +
-          '<td>' + esc(a.facet) + '</td><td class="wrap" style="min-width:150px">' + esc(a.title) + '</td>' +
+          '<td style="min-width:7.5em">' + esc(a.facet) + '</td><td class="wrap" style="min-width:150px">' + esc(a.title) + '</td>' +
           '<td class="num nowrap"><b>' + esc(LX.money(a.amount)) + '</b></td>' +
           '<td class="nowrap">' + (acc ? esc(acc.bank + '・末四碼 ' + acc.last4) : '—') + '</td>' +
           '<td class="nowrap">' + esc(a.source) + '</td>' +
@@ -1313,7 +1323,7 @@
     var unitOpts = EXT_UNITS.map(function (u) {
       return '<option value="' + esc(u) + '"' + (curUnit === u ? ' selected' : '') + '>' + esc(u) + '</option>';
     }).join('');
-    var samplePlaceholder = 'S00030418,職涯輔導,履歷面試實戰講座,600,2026-12-03\nS00040902,多元培訓工作坊,多元培訓與服務學習增能工作坊（第二天）,5000,2026-12-06';
+    var samplePlaceholder = 'S00030418,職涯輔導,履歷面試實戰講座,600,2026-12-01\nS00040902,多元培訓工作坊,多元培訓與服務學習增能工作坊（第一場）,5000,2026-11-28';
     var resHtml = '';
     if (ui.impRes) {
       var ir = ui.impRes;
@@ -1371,12 +1381,23 @@
     var heads = ['學號', '姓名', '面向', '項目', '金額', '銀行', '帳號末四碼', '來源'];
     var rows = bItems.map(function (a) {
       var s = LX.student(a.studentId) || {}, acc = LX.accountOf(a.studentId) || {};
-      return [s.no || '', s.name || '', a.facet || '', a.title || '', a.amount != null ? String(a.amount) : '', acc.bank || '', acc.last4 || '', a.source || ''];
+      return [s.no || '', s.name || '', a.facet || '', a.title || '', a.amount != null ? String(a.amount) : '', acc.bank || '', acc.last4 ? '****' + acc.last4 : '', a.source || ''];
     });
     saveCsvFile('勵學基金_撥款批次_' + b.title + '_' + b.month + '.csv', [heads].concat(rows));
     toast('已匯出 CSV（示範版只匯出帳戶末四碼）');
   }
 
+  function splitCsvLine(line, seps) {   // 認得雙引號包住的欄位（欄位裡可以有逗號，兩個雙引號代表一個）
+    var out = [], cur = '', q = false, i, c;
+    for (i = 0; i < line.length; i++) {
+      c = line[i];
+      if (q) { if (c !== '"') cur += c; else if (line[i + 1] === '"') { cur += c; i++; } else q = false; }
+      else if (c === '"' && !cur.trim()) { q = true; cur = ''; }
+      else if (seps.indexOf(c) >= 0) { out.push(cur.trim()); cur = ''; }
+      else cur += c;
+    }
+    return out.concat(cur.trim());
+  }
   function doImportCredits() {
     if (!me() || locked('importCsv')) return;
     var uEl = document.getElementById('impUnit'), cEl = document.getElementById('impCsv');
@@ -1405,19 +1426,18 @@
     var validRows = [], validMap = [], preSkipped = [];
     lines.forEach(function (line, idx) {
       var byTab = line.indexOf(',') < 0 && line.indexOf('，') < 0 && line.indexOf('\t') >= 0;
-      var parts = (byTab ? line.split('\t') : line.split(/[,，]/)).map(function (p) {
-        return p.replace(/^["']|["']$/g, '').trim();
-      });
+      var parts = splitCsvLine(line, byTab ? '\t' : ',，');
+      if (!idx && parts[0] === '學號') return;   // 標題列
       if (parts.length < 4) {
         preSkipped.push({ idx: idx + 1, msg: '第 ' + (idx + 1) + ' 筆：欄位不足（格式：學號,面向,項目,金額,日期）' });
         return;
       }
       if (parts.length > 5) {
-        preSkipped.push({ idx: idx + 1, msg: '第 ' + (idx + 1) + ' 筆：欄位過多（請確認項目名稱未包含逗號）' });
+        preSkipped.push({ idx: idx + 1, msg: '第 ' + (idx + 1) + ' 筆：欄位過多（項目名稱或金額裡有逗號時，要用雙引號包起來）' });
         return;
       }
-      var studentNo = (parts[0] || '').toUpperCase(), facet = parts[1] || '', title = parts[2] || '';
-      var amtStr = (parts[3] === undefined ? '' : parts[3]).replace(/^(?:NT\$|\$)\s*/i, '');
+      var studentNo = (parts[0] || '').normalize('NFKC').toUpperCase(), facet = parts[1] || '', title = parts[2] || '';
+      var amtStr = (parts[3] === undefined ? '' : parts[3]).normalize('NFKC').replace(/^(?:NT\$|\$)\s*/i, '').replace(/,(?=\d{3}(?:,|$))/g, '');
       var rawDate = parts[4] || '';
       if (!studentNo) {
         preSkipped.push({ idx: idx + 1, msg: '第 ' + (idx + 1) + ' 筆：未填寫學號' });
@@ -1455,7 +1475,7 @@
         dateStr = iso;
       }
       var dupExisting = curAwards.some(function (a) {
-        return a.source === unit && a.studentId === stu.id && a.title === title && (!dateStr || LX.isoDay(a.approvedAt) === dateStr);
+        return a.review !== 'rejected' && a.source === unit && a.studentId === stu.id && a.title === title && (!dateStr || LX.isoDay(a.approvedAt) === dateStr);
       });
       if (dupExisting) {
         preSkipped.push({ idx: idx + 1, msg: '第 ' + (idx + 1) + ' 筆：已匯入過' });
@@ -1516,7 +1536,7 @@
     var peer = type === 'peer', T = LX.PLAN_TYPES[type], hasLog = !!T.log;
     var hasRounds = !hasLog && (LX.ITEM_DEFS[type] || []).some(function (d) { return d.amount; });
     var heads = hasLog
-      ? ['學生', '學號', '系級'].concat(peer ? ['身分'] : [], ['可認列時數', '級距', '核發金額', '項目'])
+      ? ['學生', '學號', '系級'].concat(peer ? ['身分'] : [], peer ? ['已核定時數', '審核中時數', '單位', '核發金額', '項目'] : ['可認列時數', '級距', '核發金額', '項目'])
       : hasRounds
         ? ['學生', '學號', '系級', '兩輪通過情況', '合計金額', '項目']
         : ['學生', '學號', '系級', '核發狀態', '核發金額', '項目'];
@@ -1533,24 +1553,22 @@
       );
       if (hasLog) {
         var tier = peer ? (r.counted == null ? '—' : (r.counted / 10) + ' 單位') : (r.tier ? r.tier[0] + ' 小時' : (r.counted == null ? '—' : '未達級距'));
-        var amountText = '尚未完成', amountHtml = '<span class="faint">尚未完成</span>';
+        var amountText = '尚未完成', amountCsv = '', amountHtml = '<span class="faint">尚未完成</span>';
         if (r.done) {
           var finalAmt = awKnown.length ? awSum : r.amount;
           amountText = finalAmt == null ? '依當期規定核發' : LX.money(finalAmt);
           amountHtml = esc(amountText);
+          amountCsv = finalAmt == null ? '' : finalAmt;
           if (finalAmt > 0) { eligible++; total += finalAmt; }
-        } else if (peer && awKnown.length && awSum > 0) {
-          var awHrs = pAwards.reduce(function (sum, a) { return sum + (a.hours || 0); }, 0);
-          tier = (awHrs / 10) + ' 單位（已核定）';
-          amountText = LX.money(awSum) + '（已按月核定）';
-          amountHtml = esc(LX.money(awSum)) + ' <span class="faint">（已按月核定）</span>';
-          eligible++; total += awSum;
         }
         if (peer) cells.push({ text: r.plan.role || '—' });
         cells.push(
-          { text: r.counted != null ? String(r.counted) : '—' },
+          { text: r.counted != null ? String(r.counted) : '—' }
+        );
+        if (peer) cells.push({ text: String(r.pending) });
+        cells.push(
           { text: tier },
-          { text: amountText, html: amountHtml }
+          { text: amountText, html: amountHtml, csv: amountCsv }
         );
       } else if (hasRounds) {
         var rs = ucanRoundSummary(r.plan.id);
@@ -1558,7 +1576,7 @@
         if (r.done && r.amount > 0) { eligible++; total += r.amount; }
         cells.push(
           rs,
-          { text: uAmt, html: r.done && r.amount > 0 ? esc(uAmt) : '<span class="faint">尚未完成</span>' }
+          { text: uAmt, html: r.done && r.amount > 0 ? esc(uAmt) : '<span class="faint">尚未完成</span>', csv: r.done && r.amount > 0 ? r.amount : '' }
         );
       } else {
         var stText = r.done ? '符合核發資格' : '尚未完成';
@@ -1571,7 +1589,7 @@
         }
         cells.push(
           { text: stText, html: r.done ? badge('ok', '符合核發資格') : '<span class="faint">尚未完成</span>' },
-          { text: fxText, html: fxHtml }
+          { text: fxText, html: fxHtml, csv: r.done && awKnown.length ? awSum : '' }
         );
       }
       var allOk = r.approved === r.total;
@@ -1614,7 +1632,7 @@
     if (locked('csv')) return;
     setLock('csv', 400);
     var type = TYPES.indexOf(ui.rType) >= 0 ? ui.rType : TYPES[0], d = reportData(type);
-    var lines = [d.heads].concat(d.rows.map(function (cells) { return cells.map(function (c) { return c.text; }); }));
+    var lines = [d.heads].concat(d.rows.map(function (cells) { return cells.map(function (c) { return c.csv !== undefined ? c.csv : c.text; }); }));
     saveCsvFile('勵學基金_核銷名冊_' + LX.PLAN_TYPES[type].name + '_115-1.csv', lines);
   }
 
@@ -1652,6 +1670,10 @@
 
   /* ---------- 底部面板（檔案預覽／發布與編輯公告／延長收件） ---------- */
   var dlg = null;
+  function okToDiscard() {   // 公告、活動、延長收件的面板打過字後要關閉，先問一次
+    var sh = ui.sheet;
+    return !(sh && sh.touched && ['notice', 'activity', 'extend'].indexOf(sh.kind) >= 0) || window.confirm('還沒儲存，關閉後剛才填的內容會消失，確定要關閉嗎？');
+  }
   function ensureDlg() {
     if (dlg) return dlg;
     dlg = document.createElement('dialog');
@@ -1668,8 +1690,15 @@
       ui.lastFocus = null;
       if (lf && document.contains(lf) && lf.focus) lf.focus({ preventScroll: true });
     });
+    var downOut = false;   // 在輸入框裡拖曳選字、放開時滑鼠在面板外，不能當成點背景
+    dlg.addEventListener('pointerdown', function (e) { downOut = e.target === dlg; });
+    dlg.addEventListener('cancel', function (e) { if (!okToDiscard()) e.preventDefault(); });
     dlg.addEventListener('click', function (e) {
-      if (e.target === dlg || e.target.closest('[data-sclose]')) { dlg.close(); return; }
+      if (e.target === dlg || e.target.closest('[data-sclose]')) {
+        if (e.target === dlg && !downOut) return;
+        if (okToDiscard()) dlg.close();
+        return;
+      }
       var btn = e.target.closest('[data-sact]');
       if (!btn) return;
       var act = btn.getAttribute('data-sact');
@@ -1710,9 +1739,11 @@
         setLock('batchSend', 600);
         var sent = false;
         ui.quiet = true;
-        try { sent = LX.markBatch(bid, 'sent', null, { note: note ? note.value : '' }); } finally { ui.quiet = false; }
+        var sig0 = ui.sheet.sig, nowC = LX.checkBatch(bid);
+        try { sent = LX.markBatch(bid, 'sent', null, { note: note ? note.value : '', seen: sig0 }); } finally { ui.quiet = false; }
         dlg.close();
-        toast(sent ? '已確認並送交出納組：' + (bb ? bb.title : '') : '無法送出：批次狀態已改變，或帳戶、金額不齊全');
+        toast(sent ? '已確認並送交出納組：' + (bb ? bb.title : '')
+          : (nowC && nowC.batch.status === 'draft' && nowC.sig !== sig0 ? '沒有送出：清冊在你核對時被改過，請重新開啟再核對一次' : '無法送出：批次狀態已改變，或帳戶、金額不齊全'));
         render();
       }
     });
@@ -1765,9 +1796,11 @@
     return LX.noticeAudience({}).length;
   }
 
+  function dueFloor(orig) { return new Date(Math.max(LX.toDate(orig).getTime(), LX.NOW.getTime())); }   // 新截止要晚於原截止，也要晚於現在
+  function extendAudience(type, info) { return info.def.stage === '申請' ? null : [type]; }   // 申請延長要讓還沒參加的學生也看到
   function mkExtendNoticeText(type, info, dueVal) {
     var T = LX.PLAN_TYPES[type];
-    var valid = dueVal && !isNaN(LX.toDate(dueVal).getTime()) && LX.toDate(dueVal) > LX.toDate(info.origDue);
+    var valid = dueVal && !isNaN(LX.toDate(dueVal).getTime()) && LX.toDate(dueVal) > dueFloor(info.origDue);
     var dStr = valid ? LX.fmtDate(dueVal, true) : '新截止時間';
     return {
       title: planLabel(type) + '「' + info.def.title + '」收件延長至 ' + dStr,
@@ -1777,6 +1810,7 @@
 
   function onSheetInput(e) {
     if (!ui.sheet || !dlg || !dlg.open) return;
+    ui.sheet.touched = true;
     var el = e && e.target;
     if (ui.sheet.kind === 'batchSend') {
       var okBox = document.getElementById('bsOk'), sendBtn = document.getElementById('bsSend');
@@ -1839,11 +1873,11 @@
       var di = document.getElementById('exDue'), msg = document.getElementById('exDueMsg'), ck = document.getElementById('exPost');
       var eti = document.getElementById('exTitle'), ebo = document.getElementById('exBody');
       var raw = di ? String(di.value || '').slice(0, 16) : '';
-      var dueOk = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(raw) && !isNaN(LX.toDate(raw).getTime()) && LX.toDate(raw) > LX.toDate(sh.origDue);
+      var dueOk = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(raw) && !isNaN(LX.toDate(raw).getTime()) && LX.toDate(raw) > dueFloor(sh.origDue);
       if (msg) {
         msg.textContent = dueOk
           ? '新截止：' + LX.fmtDate(raw, true) + '（原訂 ' + LX.fmtDate(sh.origDue, true) + '）'
-          : '新的截止時間必須晚於原截止時間（' + LX.fmtDate(sh.origDue, true) + '）';
+          : '新的截止時間必須晚於' + (LX.toDate(sh.origDue) > LX.NOW ? '原截止時間（' + LX.fmtDate(sh.origDue, true) + '）' : '現在（' + LX.fmtDate(LX.NOW, true) + '）');
         msg.style.color = dueOk ? 'var(--ink-2)' : 'var(--danger)';
       }
       var postOn = !!(ck && ck.checked), ebVal = ebo ? ebo.value : '', etVal = eti ? eti.value.trim() : '';
@@ -1986,19 +2020,19 @@
     var info = LX.dueInfo(type, key), T = LX.PLAN_TYPES[type];
     if (!info || !T) return;
     var baseMs = Math.max(LX.toDate(info.origDue).getTime(), LX.NOW.getTime());
-    var defDue = info.extended ? info.due.slice(0, 16) : LX.isoDay(new Date(baseMs + 5 * 86400000)) + 'T23:59';
+    var defDue = info.extended && LX.toDate(info.due) > LX.NOW ? info.due.slice(0, 16) : LX.isoDay(new Date(baseMs + 5 * 86400000)) + 'T23:59';
     var initTxt = mkExtendNoticeText(type, info, defDue);
-    var audN = LX.noticeAudience({ types: [type] }).length;
+    var auTypes = extendAudience(type, info), audN = LX.noticeAudience({ types: auTypes }).length;
     ui.sheet = { kind: 'extend', type: type, key: key, origDue: info.origDue, customTitle: false, customBody: false };
 
     var body = '<div class="readonly-value" style="font-size:13.5px;margin-bottom:14px"><b>' + esc(T.name + '・' + info.def.title) + '</b>' +
       '<div class="muted" style="margin-top:4px">原訂截止：' + esc(LX.fmtDate(info.origDue, true)) +
       (info.extended ? '・目前截止：' + esc(LX.fmtDate(info.due, true)) : '') + '</div></div>' +
       '<div class="field"><label class="label" for="exDue">新的截止日期與時間</label>' +
-      '<input class="input" type="datetime-local" id="exDue" min="' + esc(info.origDue.slice(0, 16)) + '" value="' + esc(defDue) + '">' +
+      '<input class="input" type="datetime-local" id="exDue" min="' + esc(LX.toDate(info.origDue) > LX.NOW ? info.origDue.slice(0, 16) : LX.isoDay(LX.NOW) + 'T00:00') + '" value="' + esc(defDue) + '">' +
       '<div class="help" id="exDueMsg" style="margin-top:6px"></div></div>' +
       '<label class="check" style="margin-top:8px"><input type="checkbox" id="exPost" checked>' +
-      '<span>同時發布公告通知相關學生（' + esc(planLabel(type)) + '，共 ' + audN + ' 位）</span></label>' +
+      '<span>同時發布公告通知相關學生（' + esc(auTypes ? planLabel(type) : '全部學生') + '，共 ' + audN + ' 位）</span></label>' +
       '<div id="exNoticeBox" style="margin-top:8px;padding:12px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--raised)">' +
       '<div class="field"><label class="label" for="exTitle">公告標題</label><input class="input" id="exTitle" type="text" maxlength="120" value="' + esc(initTxt.title) + '"></div>' +
       '<div class="field"><label class="label" for="exBody">公告內文</label><textarea class="textarea" id="exBody" rows="4" maxlength="4000">' + esc(initTxt.body) + '</textarea>' +
@@ -2015,8 +2049,8 @@
     var sh = ui.sheet, di = document.getElementById('exDue'), ck = document.getElementById('exPost');
     var eti = document.getElementById('exTitle'), ebo = document.getElementById('exBody');
     var dueVal = di ? String(di.value || '').slice(0, 16) : '';
-    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(dueVal) || isNaN(LX.toDate(dueVal).getTime()) || LX.toDate(dueVal) <= LX.toDate(sh.origDue)) {
-      toast('新的截止時間必須晚於原截止時間');
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(dueVal) || isNaN(LX.toDate(dueVal).getTime()) || LX.toDate(dueVal) <= dueFloor(sh.origDue)) {
+      toast('新的截止時間必須晚於原截止時間，也要晚於現在');
       if (di) di.focus();
       return;
     }
@@ -2034,15 +2068,14 @@
     var ok = false, posted = null;
     ui.quiet = true;
     try {
-      ok = LX.extendDue(sh.type, sh.key, dueVal);
-      if (ok && postOn) {
-        posted = LX.postNotice({ title: nTitle, body: nBody, cat: '重要', pinned: false, types: [sh.type], studentIds: null, ref: sh.type + '.' + sh.key });
-      }
+      if (postOn) posted = LX.postNotice({ title: nTitle, body: nBody, cat: '重要', pinned: false, types: extendAudience(sh.type, curInfo), studentIds: null, ref: sh.type + '.' + sh.key });
+      ok = LX.extendDue(sh.type, sh.key, dueVal, posted ? posted.id : null);
+      if (!ok && posted) LX.deleteNotice(posted.id);
     } finally { ui.quiet = false; }
     if (!ok) { toast('延長失敗，新截止時間必須晚於原截止時間'); return; }
     setLock('saveExtend', 500);
     dlg.close();
-    toast(posted ? '已延長截止時間並發布公告' : '已延長截止時間');
+    toast((posted ? '已延長截止時間並發布公告' : '已延長截止時間') + (curInfo.noticeId ? '，上一則延長公告已撤下' : ''));
     render();
   }
 
@@ -2308,17 +2341,19 @@
     blurActive();
     var q = queue(), idx = -1, ok = false, msg = '', nm = x.student.name + '・' + x.def.title;
     q.forEach(function (o, i) { if (o.id === id) idx = i; });
+    var seen = ui.seen && ui.seen.id === id ? ui.seen.at : null;
     ui.quiet = true;
     try {
       if (t.kind === 'office' && x.state === 'submitted') {
-        if (kind === 'approve') { ok = LX.approve(id, dv('j:' + id).trim()); msg = '已通過：' + nm; }
-        else if (kind === 'return') { ok = LX.returnItem(id, 'office', dv('j:' + id)); msg = '已退回：' + nm; }
+        if (kind === 'approve') { ok = LX.approve(id, dv('j:' + id).trim(), seen); msg = '已通過：' + nm; }
+        else if (kind === 'return') { ok = LX.returnItem(id, 'office', dv('j:' + id), seen); msg = '已退回：' + nm; }
       }
     } finally { ui.quiet = false; }
     if (!ok) {
       var cur = LX.item(id);
       if (cur && (cur.state === 'draft' || cur.state === 'todo')) toast('學生已撤回或尚未送出此項目，畫面已更新');
       else if (cur && (cur.state === 'approved' || cur.state === 'returned')) toast('此項目已在其他分頁處理過，畫面已更新');
+      else if (cur && cur.state === 'submitted') toast('學生剛才撤回後重新送出了，畫面已換成新的內容，請看過再審');
       else toast('無法完成操作，請確認內容後再試');
       render();
       return;
@@ -2472,11 +2507,12 @@
       var type = el.getAttribute('data-type'), key = el.getAttribute('data-key');
       var info = LX.dueInfo(type, key), T = LX.PLAN_TYPES[type];
       if (!info || !T || !info.extended) return;
-      if (!window.confirm('確定要將「' + T.short + '・' + info.def.title + '」恢復為原截止時間（' + LX.fmtDate(info.origDue, true) + '）嗎？')) return;
+      if (!window.confirm('確定要將「' + T.short + '・' + info.def.title + '」恢復為原截止時間（' + LX.fmtDate(info.origDue, true) + '）嗎？\n\n' +
+        (info.noticeId ? '當時一起發布的延長公告會同時撤下。' : '如果先前有公告提到延長，請另外到「公告管理」修改或刪除。'))) return;
       setLock('cleardue', 400);
       ui.quiet = true;
       try { LX.clearDue(type, key); } finally { ui.quiet = false; }
-      toast('已恢復原截止時間');
+      toast('已恢復原截止時間' + (info.noticeId ? '，延長公告已撤下' : ''));
       render();
     },
     csv: function () { downloadCsv(); },
@@ -2576,14 +2612,14 @@
         '<div class="field" style="margin-top:14px"><label class="label" for="bsNote">給出納組的備註（選填）</label><textarea class="textarea" id="bsNote" maxlength="200" style="min-height:64px" placeholder="例如：本批為 115-1 期末一次撥款"></textarea></div>' +
         '<label class="check" style="margin-top:10px"><input type="checkbox" id="bsOk"' + (okAcc && okAmt ? '' : ' disabled') + '> 我已核對清冊內容無誤</label>';
       var foot = '<button type="button" class="btn ghost" data-sclose>取消</button><button type="button" class="btn primary" id="bsSend" data-sact="confirmSend" disabled>確認送出納組</button>';
-      ui.sheet = { kind: 'batchSend', id: id };
+      ui.sheet = { kind: 'batchSend', id: id, sig: c.sig };
       openSheet('最後確認：' + c.batch.title, body, foot, el, '#bsOk');
     },
     batchPaid: function (el) {
       if (!me() || locked('batchPaid')) return;
       var id = el.getAttribute('data-id'), b = LX.batch(id), inp = document.getElementById('paidDate-' + id);
-      if (!b || b.status !== 'sent') { toast('這個批次的狀態已經改變，畫面已更新'); render(); return; }
-      var rawDay = String(inp ? inp.value : dv('pd:' + id, '')).trim();
+      if (!b || b.status === 'draft') { toast('這個批次的狀態已經改變，畫面已更新'); render(); return; }
+      var fixing = b.status === 'paid', rawDay = String(inp ? inp.value : dv('pd:' + id, '')).trim();
       drafts['pd:' + id] = rawDay;
       var day = parseIsoDay(rawDay);
       if (!day) { toast('請選擇有效的入帳日期'); if (inp) inp.focus(); return; }
@@ -2592,13 +2628,16 @@
         if (inp) inp.focus();
         return;
       }
+      if (day > LX.isoDay(LX.NOW)) { toast('入帳日不能晚於今天，等款項入帳後再登錄'); if (inp) inp.focus(); return; }
+      var full = day.replace(/-/g, '/');
+      if (!window.confirm((fixing ? '把「' + b.title + '」的入帳日更正為 ' + full : '登錄「' + b.title + '」已於 ' + full + ' 入帳，合計 ' + LX.money(LX.batchTotal(b))) + '，確定嗎？學生端會同步顯示。')) return;
       setLock('batchPaid', 600);
       blurActive();
       var ok = false;
       ui.quiet = true;
       try { ok = LX.markBatch(id, 'paid', day); } finally { ui.quiet = false; }
       if (ok) delete drafts['pd:' + id];
-      toast(ok ? '已登錄入帳日 ' + LX.fmtDate(day) : '這個批次的狀態已經改變，畫面已更新');
+      toast(ok ? (fixing ? '已更正入帳日 ' : '已登錄入帳日 ') + full : '這個批次的狀態已經改變，畫面已更新');
       render();
     },
     batchCsv: function (el) { downloadBatchCsv(el.getAttribute('data-id')); },
@@ -2778,6 +2817,7 @@
   });
   window.addEventListener('popstate', function () {
     if (ui.sheetBack > 0) { ui.sheetBack--; return; }
+    if (dlg && dlg.open && !okToDiscard()) { try { history.pushState({ sheet: 1 }, ''); } catch (e) { /* ignore */ } return; }
     if (dlg && dlg.open) { ui.fromPop = true; dlg.close(); ui.fromPop = false; }
   });
   window.addEventListener('hashchange', function () {

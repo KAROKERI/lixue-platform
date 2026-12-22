@@ -2,3 +2,5 @@ autostart.on
 __pycache__/
 .ruff_cache/
 *.pyc
+# 只給開發者自己電腦用的啟動腳本
+*.bat

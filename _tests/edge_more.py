@@ -1,7 +1,10 @@
 # 邊界二～四：儲存空間滿、Safari（WebKit）主要流程、純鍵盤操作
+import os
+import sys
+
 from playwright.sync_api import sync_playwright
 
-B = "http://127.0.0.1:8785"
+B = os.environ.get("LIXUE_BASE", "http://127.0.0.1:8785").rstrip("/")
 out = []
 def ok(k, v, note=""): out.append((k, bool(v), note))
 
@@ -100,3 +103,4 @@ with sync_playwright() as p:
 
 for k, v, n in out:
     print("OK " if v else "NG ", k, n)
+sys.exit(1 if any(not v for _, v, _ in out) else 0)

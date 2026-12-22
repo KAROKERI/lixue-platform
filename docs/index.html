@@ -41,14 +41,14 @@
 <div class="proto-bar">學生提案原型・非東海大學官方系統・所有資料皆為虛構</div>
 <main class="doc">
   <div class="doc-bar">
-    <p class="faint">東海大學 勵學基金平台・技術文件 v0.6（2026-12-22）</p>
+    <p class="faint">東海大學 勵學基金平台・技術文件 v0.7（2026-12-22）</p>
     <button type="button" class="theme-btn" id="doc-theme-btn" data-theme-toggle aria-label="切換為夜間模式" title="切換為夜間模式"></button>
   </div>
   <h1>後端接入說明</h1>
   <p class="muted">給接手開發的系統工程師。這個示範站的前端已經完成：學生端、勵學基金辦公室後台、指導老師簽名頁，加上公告、延長收件、勵學金撥款。前端所有讀寫都集中在一個資料層 <code>window.LX</code>（<code>assets/data.js</code>），目前存在瀏覽器的 localStorage。正式上線時以同名函式改接下面的 API；讀取的部分畫面不必改，寫入的部分要改成等伺服器回應（見第六節）。</p>
 
   <div class="kpi">
-    <div><b>63</b><span>API 操作（OpenAPI 3.1）</span></div>
+    <div><b>67</b><span>API 操作（OpenAPI 3.1）</span></div>
     <div><b>22</b><span>資料表（PostgreSQL）</span></div>
     <div><b>7</b><span>外部系統介接點</span></div>
     <div><b>1</b><span>主要改接的前端檔（data.js）</span></div>
@@ -66,7 +66,7 @@
 
   <h2 id="arch">一、架構</h2>
   <div class="diagram">
-    <svg viewBox="0 0 960 496" role="img" aria-label="系統架構圖：瀏覽器三個前端、平台後端、資料庫與物件儲存，以及人事系統教師名錄、學校 OAuth2、校務系統、生輔組名冊、博雅平台、出納組、各單位認列六個外部系統">
+    <svg viewBox="0 0 960 496" role="img" aria-label="系統架構圖：瀏覽器三個前端、平台後端、資料庫與物件儲存，以及人事系統教師名錄、學校 OAuth2、校務系統、生輔組名冊、博雅平台、出納組、各單位認列七個外部系統">
       <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
       <g font-size="13" fill="currentColor" style="color:var(--ink)">
         <g stroke="currentColor" fill="none" stroke-width="1.3">
@@ -134,10 +134,10 @@
     <li><strong>簽名連結</strong>：學生從校內教師名錄選擇老師（<code>GET /mentors</code>），系統把一次性連結寄到老師的<strong>校內信箱</strong>，學生拿不到連結；老師打開 <code>/sign.html#t=…</code> 後，先輸入寄到同一信箱的驗證碼（或走校內 SSO），才能簽名。token 長 128 位元以上，72 小時內有效、只能用一次，資料庫只存它的 SHA-256。對應 <code>POST /items/{id}/sign-links</code>、<code>GET|POST /sign/{token}</code>。</li>
   </ul>
   <p><strong>兩層保護要分開看</strong>：內容雜湊防的是「簽完之後偷改內容」；防「學生自己冒充老師」靠的是上面的身分驗證（教師名錄＋校內信箱驗證碼或 SSO，紀錄在 <code>signatures.verified_by</code>）。當面簽名沒有線上身分驗證，紀錄為 <code>in_person</code>，承辦可依規定要求改用連結簽名或抽查。<br><strong>示範站的限制</strong>：沒有後端，所以示範站的連結由學生產生、老師姓名由學生填，擋不住冒名；這部分只有規格，正式版才實作。</p>
-  <p><strong>防竄改</strong>：簽名當下，後端把項目內容（表單、紀錄、檔案雜湊）先用 RFC 8785 正規化，再算出 SHA-256 存進 <code>signatures.content_sha256</code>。之後只要內容有任何變動，簽名狀態就從 <code>valid</code> 變成 <code>stale</code>，送出會被擋下，必須請老師重簽。舊簽名只標記 <code>revoked_at</code>、不刪除，留作稽核。承辦後台會顯示「簽名後內容未變動」與雜湊前 8 碼。示範站用 64 位元 FNV-1a 示意（<code>LX.contentHash</code>），驗證邏輯和正式版一樣。</p>
-  <pre>學生 ── 產生連結 ──▶ 平台 ── token（只出現一次）──▶ 老師手機
-老師 ── GET /sign/{token} ──▶ 平台回傳內容摘要
-老師 ── POST /sign/{token} {name, comment, image} ──▶ 平台：驗內容完整 → 算 content_sha256 → 存簽名 → 連結作廢
+  <p><strong>防竄改</strong>：簽名當下，後端把項目內容（表單、紀錄、檔案雜湊）先用 RFC 8785 正規化，再算出 SHA-256 存進 <code>signatures.content_sha256</code>。之後只要內容有任何變動，簽名狀態就從 <code>valid</code> 變成 <code>stale</code>，送出會被擋下，必須請老師重簽。舊簽名只標記 <code>revoked_at</code>、不刪除，留作稽核。承辦後台會顯示「簽名後內容未變動」與雜湊前 8 碼。老師開著簽名頁時學生改了內容，也不能把簽名綁到沒看過的版本：簽名請求要帶老師看到的那一版 <code>contentHash</code>，不符就回 409 並重新顯示內容。計算前先把學習紀錄依日期與時間排序，刪除後復原才不會讓簽名失效。示範站用兩組 32 位元 FNV-1a 併成 64 位元示意（<code>LX.contentHash</code>）。</p>
+  <pre>學生 ── 選擇老師 ──▶ 平台 ── 一次性連結 ──▶ 老師的校內信箱
+老師 ── GET /sign/{token} ──▶ 平台回傳內容摘要與 contentHash，並寄出 6 位數驗證碼
+老師 ── POST /sign/{token} {otp, comment, image, contentHash} ──▶ 平台：驗證碼 → 內容仍是老師看到的那一版 → 算 content_sha256 → 存簽名 → 連結作廢
 學生分頁 ◀── 推播／重新整理 ── 簽名狀態 valid，可以送出</pre>
 
   <h2 id="pay">五、勵學金撥款：從核定到入帳</h2>
@@ -145,7 +145,7 @@
     <li><strong>自動核定</strong>：承辦按「通過」時，同一筆交易內跑 <code>syncAwards</code>。組伴學習按月、每 10 小時一個單位，每學期最多 30 小時；樂學培育按輪，期初 1,500 元、期末 1,800 元；專業實踐、跨域在整個計畫通過後依級距核定；博雅、共通職能的金額先留空，由承辦核定。</li>
     <li><strong>外部單位匯入</strong>：講座、工作坊、職涯輔導由各單位自己辦、自己審，審完呼叫 <code>/integrations/credits</code> 匯入。匯入的項目先進「待確認」清單，勵學基金辦公室可以逐筆或勾選後一次通過；不認列要寫原因，學生端看得到。確認時會提醒同名項目重複、職涯輔導超過每學期上限（職涯培力、職涯實踐各 6,000 元）。確認通過後，和本平台的勵學金走同一條撥款流程。</li>
     <li><strong>撥款批次</strong>：出納組的收件方式（每月分批或學期末一次彙整）尚待確認，所以批次不綁月份。承辦勾選待撥款的項目建立批次，名稱可以自訂，例如「115-1 期末一次撥款」。</li>
-    <li><strong>最後確認</strong>：送出納組前會開一個確認面板，列出筆數、學生數、合計、每位學生的金額，並檢查金額是否都已核定、帳戶是否齊全。承辦勾選「已核對」才能送出；確認時間與備註會寫進批次紀錄（<code>checkBatch</code>、<code>markBatch(id, 'sent', null, {note})</code>）。之後匯出清冊（身分證字號與完整帳號由後端即時向學生資訊網查詢，下載前要再驗證一次身分並寫入稽核紀錄），入帳後登錄日期。</li>
+    <li><strong>最後確認</strong>：送出納組前會開一個確認面板，列出筆數、學生數、合計、每位學生的金額，並檢查金額是否都已核定、帳戶是否齊全。承辦勾選「已核對」才能送出；確認時間與備註會寫進批次紀錄（<code>checkBatch</code>、<code>markBatch(id, 'sent', null, {note, seen})</code>；<code>seen</code> 是核對時那份清冊的指紋，之後被別人改過就不會送出）。之後匯出清冊（身分證字號與完整帳號由後端即時向學生資訊網查詢，下載前要再驗證一次身分並寫入稽核紀錄），入帳後登錄日期。</li>
     <li><strong>學生端</strong>：「勵學金」頁列出每一筆的狀態：已核定 → 撥款作業中 → 已入帳某月某日。帳戶只顯示末四碼。</li>
   </ol>
 
@@ -160,8 +160,9 @@
     <thead><tr><th>前端（LX）</th><th>API</th><th>備註</th></tr></thead>
     <tbody>
       <tr><td><code>LX.plansOf(sid)</code>、<code>LX.itemsOfStudent</code></td><td><code>GET /me/plans</code></td><td>一次拿齊，前端快取</td></tr>
+      <tr><td><code>LX.applyInfo</code>、<code>LX.createPlan</code>、<code>LX.cancelPlan</code></td><td><code>GET /me/plan-openings</code>、<code>POST|DELETE /me/plans…</code></td><td>申請新計畫；截止後回 409</td></tr>
       <tr><td><code>LX.item(id)</code></td><td><code>GET /items/{id}</code></td><td>回傳 ETag＝version</td></tr>
-      <tr><td><code>LX.saveDraft(id, data)</code></td><td><code>PATCH /items/{id}</code></td><td>If-Match；800 毫秒防抖</td></tr>
+      <tr><td><code>LX.saveDraft(id, data)</code></td><td><code>PATCH /items/{id}</code></td><td>If-Match；600 毫秒防抖，只送改過的欄位</td></tr>
       <tr><td><code>LX.upsertLog</code>／<code>LX.removeLog</code></td><td><code>POST|PUT|DELETE /items/{id}/log/…</code></td><td>回傳 logStats 試算</td></tr>
       <tr><td><code>LX.addFile</code>／<code>LX.removeFile</code></td><td><code>POST /items/{id}/files</code>（預簽網址）</td><td>上傳後背景掃毒</td></tr>
       <tr><td><code>LX.submit</code>／<code>LX.withdraw</code></td><td><code>POST /items/{id}/submit|withdraw</code></td><td>422 回傳 missing 陣列</td></tr>
@@ -171,7 +172,7 @@
       <tr><td><code>LX.signRequest</code>／<code>LX.signByToken</code></td><td><code>GET|POST /sign/{token}</code></td><td>免登入，限流</td></tr>
       <tr><td><code>LX.noticesFor</code>／<code>LX.markRead</code></td><td><code>GET /me/notices</code>、<code>POST /notices/{id}/read</code></td><td></td></tr>
       <tr><td><code>LX.awardsFor</code>／<code>LX.accountOf</code></td><td><code>GET /me/awards</code>、<code>GET /me/account</code></td><td>帳號只回末四碼</td></tr>
-      <tr><td><code>LX.approve</code>／<code>LX.returnItem</code></td><td><code>POST /items/{id}/approve|return</code></td><td>通過時同一交易核定勵學金</td></tr>
+      <tr><td><code>LX.approve</code>／<code>LX.returnItem</code></td><td><code>POST /items/{id}/approve|return</code></td><td>帶 If-Match，學生重送過就回 409；通過時同一交易核定勵學金</td></tr>
       <tr><td><code>LX.postNotice</code>／<code>LX.updateNotice</code>／<code>LX.deleteNotice</code></td><td><code>/office/notices…</code></td><td>同步寄學校信箱</td></tr>
       <tr><td><code>LX.extendDue</code>／<code>LX.clearDue</code>／<code>LX.pendingFor</code></td><td><code>/office/deadlines/{type}/{key}…</code></td><td></td></tr>
       <tr><td><code>LX.reopen</code></td><td><code>POST /items/{id}/reopen</code></td><td>撤銷誤按的通過；勵學金還沒排入批次才可以，並同時作廢</td></tr>
@@ -222,14 +223,14 @@ LX.submit = (id, note) =&gt; call('POST', `/items/${id}/submit`, { note });</pre
       <tr><td>API 開在 <code>:5000</code>，RPC 風格（例如 <code>/api/Coach/AddCoachClassRecord</code>）</td><td>防火牆要多開埠；難以做版本管理</td><td class="good">REST、<code>/api/v1</code>、OpenAPI 文件</td></tr>
       <tr><td>正式環境還留著 randomuser.me 假頭像、freepik 圖庫照片，以及 <code>path/to/framework7.min.css</code> 這種範本路徑</td><td>有外部資源依賴；看得出開發沒有收尾</td><td class="good">零外部資源</td></tr>
       <tr><td><code>user-scalable=no</code> 禁止縮放</td><td>弱視使用者無法放大</td><td class="good">允許縮放，字級 ≥ 12px</td></tr>
-      <tr><td>面向分類停在舊版（領袖培育、服務實踐、學習型實習），沒有跨域、樂學培育、各系專業學術實踐</td><td>新面向只能靠 iLearn 作業區和紙本</td><td class="good">六大面向全部線上</td></tr>
+      <tr><td>面向分類停在舊版（領袖培育、服務實踐、學習型實習），沒有跨域、樂學培育、各系專業學術實踐</td><td>新面向只能靠 iLearn 作業區和紙本</td><td class="good">五個面向線上申請與繳交，職涯輔導由主辦單位匯入</td></tr>
       <tr><td>每月要學生自己上去確認點數，跨月不受理</td><td>忘記確認就領不到錢</td><td class="good">通過即核定，不需要學生確認</td></tr>
     </tbody>
   </table></div>
 
   <h2 id="todo">十、待與電算中心、出納組確認</h2>
   <ul>
-    <li>OAuth2 的 client 註冊方式、可取得的 scope（學號、人事代號、身分別）。</li>
+    <li>OAuth2 的 client 註冊方式、可取得的 scope（學號、人事代號、學生或教職員）。</li>
     <li>東海學生資訊網（校務系統）API 的實際端點與授權方式：學籍與個人資料、身分證字號、學雜費退費帳戶、課表、成績與名次；以及後端查詢身分證字號與帳號時的稽核要求。</li>
     <li>生輔組名冊要用推送還是拉取，以及同步頻率。</li>
     <li>博雅學習歷程平台能不能開放查詢 API；不能的話，改用學生授權後的匯出檔。</li>

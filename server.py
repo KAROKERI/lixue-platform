@@ -6,6 +6,8 @@ python server.py            → http://127.0.0.1:8785/        學生端
 只提供白名單內的靜態檔，不寫任何記錄檔、不設 Cookie。
 """
 import argparse
+import os
+import sys
 import email.utils
 import gzip
 import threading
@@ -48,8 +50,13 @@ class Handler(SimpleHTTPRequestHandler):
             path = "/docs/index.html"
         if path.endswith("/"):
             path += "index.html"
-        p = (ROOT / path.lstrip("/")).resolve()
-        if ROOT not in p.parents and p != ROOT:
+        if any(c in path for c in "\\:\0"):   # 反斜線在 Windows 會變成網路路徑（\\\\主機\\分享），還沒檢查範圍就先連出去
+            return None
+        try:
+            p = (ROOT / path.lstrip("/")).resolve()
+        except (OSError, ValueError):
+            return None
+        if ROOT not in p.parents:
             return None
         rel = p.relative_to(ROOT).parts
         ok = p.suffix.lower() in ALLOWED or (p.suffix.lower() in DOCS_ONLY and rel[0] == "docs")
@@ -110,12 +117,19 @@ class Handler(SimpleHTTPRequestHandler):
         self.do_GET()
 
 
+class Server(ThreadingHTTPServer):
+    allow_reuse_address = os.name != "nt"   # Windows 開著這個選項，兩支程式可以同時佔用同一個埠，瀏覽器會連到別人那邊
+
+
 def main():
     ap = argparse.ArgumentParser(description="勵學基金示範站")
     ap.add_argument("--port", type=int, default=8785)
     ap.add_argument("--open", action="store_true", help="啟動後開瀏覽器")
     a = ap.parse_args()
-    srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
+    try:
+        srv = Server(("127.0.0.1", a.port), Handler)
+    except OSError:
+        sys.exit(f"埠 {a.port} 已經有程式在用，請改用 --port 指定別的號碼")
     print(f"學生端 http://127.0.0.1:{a.port}/   老師端 http://127.0.0.1:{a.port}/teacher/", flush=True)
     if a.open:
         webbrowser.open(f"http://127.0.0.1:{a.port}/")

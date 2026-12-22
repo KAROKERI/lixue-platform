@@ -1,7 +1,10 @@
 # 邊界一：大量資料。把 16 位學生複製成 400 位（約 2,400 個項目），量學生端與後台的速度、溢出、錯誤
+import os
+import sys
+
 from playwright.sync_api import sync_playwright
 
-B = "http://127.0.0.1:8785"
+B = os.environ.get("LIXUE_BASE", "http://127.0.0.1:8785").rstrip("/")
 INFLATE = r"""(n) => {
   const db = LX.db; const baseS = db.students.slice(), baseP = db.plans.slice(), baseI = db.items.slice();
   for (let k = 1; k < n; k++) {
@@ -49,3 +52,4 @@ with sync_playwright() as p:
     t.evaluate("localStorage.clear()")
     print("錯誤：", errs[:5])
     br.close()
+sys.exit(1 if errs else 0)

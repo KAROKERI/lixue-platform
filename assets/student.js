@@ -103,6 +103,10 @@
   var lastRenderedState = null;
   var lastRenderedSignStatus = null;
   var draftTimer = null;
+  var dirty = {};          // 使用者在這一頁真的改過、還沒存的表單欄位；存檔只寫這些，不會用舊畫面蓋掉別的分頁
+  var composing = false;   // 中文輸入法選字中
+  var sheetStash = {};     // 面板沒存就關掉時留下的內容，再打開會帶回
+  var sheetClosedAt = 0;
   var localMutation = false;
   var pendingSyncRender = false;
   var submitting = false;
@@ -137,10 +141,12 @@
   } catch (e) { /* ignore */ }
 
   /* ---------- 工具函式 ---------- */
+  var memStudent = '';   // 瀏覽器封鎖網站資料時，登入狀態只留在記憶體
   function getStudentId() {
-    try { return sessionStorage.getItem(SESSION_KEY) || ''; } catch (e) { return ''; }
+    try { return sessionStorage.getItem(SESSION_KEY) || memStudent; } catch (e) { return memStudent; }
   }
   function setStudentId(id) {
+    memStudent = id || '';
     try {
       if (id) sessionStorage.setItem(SESSION_KEY, id);
       else sessionStorage.removeItem(SESSION_KEY);
@@ -361,6 +367,7 @@
     var h = sp.path;
     if (!h || h === '/') return { name: 'home' };
     if (h === '/all') return { name: 'all' };
+    if (h === '/apply') return { name: 'apply' };
     if (h === '/activities') return { name: 'activities', filter: parseActivityFilterParam(sp.query) };
     if (h === '/notices') return { name: 'notices' };
     if (h === '/money') return { name: 'money' };
@@ -411,6 +418,10 @@
         selector = '[data-act="edit-log"][data-entry="' + entry.replace(/"/g, '') + '"]';
       } else if (act) {
         selector = '[data-act="' + act.replace(/"/g, '') + '"]';
+        ['data-filter', 'data-activity-id', 'data-month', 'data-type'].forEach(function (k) {
+          var v = target.getAttribute(k);
+          if (v) selector += '[' + k + '="' + v.replace(/["\\]/g, '') + '"]';
+        });
       }
     }
     return { el: target, selector: selector };
@@ -475,6 +486,7 @@
   }
   function showToast(msg, undoFn, duration) {
     if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
+    if (LX.saveFailed()) { msg = '這次的變更沒有存下來：瀏覽器儲存空間已滿或被封鎖，重新整理後會消失'; undoFn = null; duration = 6000; }
     toastUndoFn = undoFn || null;
     toastEl.innerHTML =
       '<div class="toast" role="status">' +
@@ -517,7 +529,26 @@
       if (initEl) focusElSafely(initEl);
     }
   }
+  function stashKey(meta) { return meta.kind + '|' + meta.itemId + '|' + (meta.entryId || ''); }
+  function stashSheet() {   // 只收使用者打的文字；手寫簽名不保留，要老師重新簽
+    var m = activeSheet;
+    if (!m || (m.kind !== 'log' && m.kind !== 'sign')) return;
+    var vals = {}, changed = false;
+    Array.prototype.forEach.call(sheetEl.querySelectorAll('input[id], textarea[id], select[id]'), function (el) {
+      vals[el.id] = el.value;
+      if (el.tagName === 'TEXTAREA' && el.value.trim() && el.value !== el.defaultValue) changed = true;
+    });
+    if (m.saved || !changed) delete sheetStash[stashKey(m)]; else sheetStash[stashKey(m)] = vals;
+  }
+  function unstashSheet() {
+    var v = activeSheet && sheetStash[stashKey(activeSheet)];
+    if (!v) return;
+    Object.keys(v).forEach(function (id) { var el = document.getElementById(id); if (el) el.value = v[id]; });
+    showToast('已帶回剛才沒儲存的內容');
+  }
   function closeSheet(fromPopstate, skipFocusRestore) {
+    stashSheet();
+    sheetClosedAt = Date.now();
     destroySignPad();
     var focusTarget = lastSheetTrigger;
     lastSheetTrigger = null;
@@ -553,7 +584,7 @@
               '<div class="login-slogan">以學習取代工讀</div>' +
               '<p class="login-desc">線上完成計畫申請、學習紀錄、指導老師手寫簽名與勵學金撥款追蹤，讓每一步學習都能累積成獎勵。</p>' +
               '<ul class="login-points">' +
-                '<li>六大面向線上申請，草稿自動儲存</li>' +
+                '<li>各面向線上申請與繳交，草稿自動儲存</li>' +
                 '<li>指導老師免帳號，當面或傳連結簽名</li>' +
                 '<li>審核通過即核定，即時追蹤撥款入帳</li>' +
               '</ul>' +
@@ -1010,6 +1041,7 @@
         '<section class="section">' +
           '<div class="section-head"><h2>我的計畫</h2></div>' +
           '<div style="' + gridStyle + '">' + plansHtml + '</div>' +
+          '<a class="btn block" href="#/apply" style="margin-top:12px;min-height:44px">申請新計畫</a>' +
         '</section>' +
         '<section class="section">' +
           '<ul class="list">' +
@@ -1179,6 +1211,41 @@
           '</div>' +
         '</section>' +
         stagesHtml +
+        (LX.planCancellable(plan.id) ? '<section class="section"><button type="button" class="btn danger" data-act="cancel-plan" data-plan="' + LX.esc(plan.id) + '">取消這個申請</button>' +
+          '<p class="faint wrap" style="margin-top:6px">申請表還沒送出過，可以整份取消；已填的內容會一起刪除。</p></section>' : '') +
+      '</main>'
+    );
+  }
+
+  /* ---------- 申請新計畫 #/apply ---------- */
+  function renderApply(stu) {
+    document.title = '申請新計畫｜勵學基金';
+    var infos = Object.keys(LX.PLAN_TYPES).map(function (k) { return { type: k, pt: LX.PLAN_TYPES[k], info: LX.applyInfo(stu.id, k) }; });
+    var anyOpen = infos.some(function (o) { return o.info.ok; });
+    return (
+      renderTopbar(stu) +
+      '<main class="page">' +
+        '<a class="crumb" href="#/" data-nav="back">' + ICONS.back + '<span>返回首頁</span></a>' +
+        '<h1 style="margin-top:4px">申請新計畫</h1>' +
+        '<p class="muted wrap" style="margin-top:4px">' + LX.esc(LX.TERM) + '・選一個面向，填好申請表送出；申請通過當天起的學習才會認列。</p>' +
+        (anyOpen ? '' : '<div class="callout info wrap" style="margin-top:14px">目前各面向的申請都已截止或你已經參加。下學期開放時會發公告；若辦公室延長收件，這裡會自動開放。</div>') +
+        '<div class="stack" style="margin-top:16px">' +
+          infos.map(function (o) {
+            var btn = o.info.ok
+              ? '<button type="button" class="btn primary" data-act="apply-plan" data-type="' + LX.esc(o.type) + '">開始申請</button>'
+              : (o.info.plan ? '<a class="btn" href="#/plan/' + LX.esc(o.info.plan.id) + '">查看計畫</a>' : '<button type="button" class="btn" disabled>已截止</button>');
+            return (
+              '<section class="card" data-apply="' + LX.esc(o.type) + '">' +
+                '<span class="tag ' + LX.esc(o.pt.tone) + '">' + LX.esc(o.pt.short) + '</span>' +
+                '<h2 class="wrap" style="margin-top:8px">' + LX.esc(o.pt.name) + '</h2>' +
+                '<p class="muted wrap" style="margin-top:4px;font-size:14px">' + LX.esc(o.pt.summary) + '</p>' +
+                '<div class="row" style="margin-top:12px;justify-content:space-between;gap:10px"><span class="faint wrap">' + LX.esc(o.info.reason) + '</span>' + btn + '</div>' +
+              '</section>'
+            );
+          }).join('') +
+          '<section class="card"><h2>職涯輔導</h2><p class="muted wrap" style="margin-top:4px;font-size:14px">不用在這裡申請。直接參加職涯單位舉辦的活動，主辦單位核定後會把結果匯入「勵學金」頁。</p>' +
+            '<div style="margin-top:12px"><a class="btn" href="#/activities?filter=career">看職涯活動</a></div></section>' +
+        '</div>' +
       '</main>'
     );
   }
@@ -1464,6 +1531,7 @@
       var parts = String(n.ref).split('.');
       var refPlan = LX.plansOf(stu.id).filter(function (p) { return p.type === parts[0]; })[0];
       var refItem = refPlan ? LX.item(refPlan.id + '-' + parts[1]) : null;
+      if (!refPlan && LX.PLAN_TYPES[parts[0]] && LX.ITEM_DEFS[parts[0]][0].key === parts[1]) refBtnHtml = '<div style="margin-top:20px"><a class="btn primary block" href="#/apply">前往：申請新計畫</a></div>';
       if (refItem && refItem.student && refItem.student.id === stu.id) {
         var refPt = LX.PLAN_TYPES[refPlan.type];
         refBtnHtml =
@@ -3381,7 +3449,7 @@
       var unitWord = f.key === 'acts' ? '堂' : '項';
       cntEl.textContent = '已完成 ' + ok + '／' + f.min + ' ' + unitWord;
       if (f.key === 'acts') {
-        var namedCount = arr.filter(function (r) { return r && String(r.name || '').trim(); }).length;
+        var namedCount = ok;
         var need = f.min || 8;
         var lpText = document.getElementById('lx-liberal-progress-text');
         var lpBadge = document.getElementById('lx-liberal-progress-badge');
@@ -3439,7 +3507,7 @@
 
   function renderAutoSaveStatusHtml(item, saveFailed) {
     if (saveFailed) {
-      return '<div class="callout danger wrap" role="alert" style="margin-top:6px;padding:10px 12px;font-size:13.5px">自動儲存失敗：無法寫入瀏覽器儲存空間，請勿關閉頁面並儘速送出。</div>';
+      return '<div class="callout danger wrap" role="alert" style="margin-top:6px;padding:10px 12px;font-size:13.5px">自動儲存失敗：無法寫入瀏覽器儲存空間，現在送出也存不進去。請先複製內容，清出空間或改用一般視窗後再試。</div>';
     }
     if (item && item.updatedAt) {
       return '<div class="faint num wrap" id="lx-autosave-text" style="color:var(--ok)">已自動儲存 ' + LX.esc(LX.fmtDateTime(item.updatedAt)) + '</div>';
@@ -3452,18 +3520,25 @@
     if (wrap) wrap.innerHTML = renderAutoSaveStatusHtml(item, saveFailed);
   }
 
+  function markDirty(el) {
+    var k = el && (el.name || el.getAttribute('data-row-key') || el.getAttribute('data-key'));
+    if (k) dirty[k] = true;
+  }
+  function pickDirty(data) {
+    var out = {};
+    Object.keys(dirty).forEach(function (k) { if (data[k] !== undefined) out[k] = data[k]; });
+    return out;
+  }
   function flushDraftNow(showSavedLabel) {
     if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
     if (!currentItemId) return;
     var item = LX.item(currentItemId);
     if (!item || !LX.editable(item) || item.def.kind !== 'form') return;
     var data = collectFormData(item);
-    if (!data) return;
+    if (!data || !Object.keys(dirty).length) return;
     var prevState = item.state;
-    var persisted = runLocal(function () {
-      LX.saveDraft(item.id, data);
-      return typeof LX.save === 'function' ? !!LX.save(true) : !!localStorage.getItem(LX.STORAGE_KEY);
-    });
+    var persisted = runLocal(function () { return LX.saveDraft(item.id, pickDirty(data)); });
+    if (persisted) dirty = {};
     var fresh = LX.item(item.id);
     lastSaveFailed = !persisted;
     lastSaveFailedItemId = persisted ? null : item.id;
@@ -3501,6 +3576,7 @@
     draftTimer = setTimeout(function () {
       draftTimer = null;
       flushDraftNow(true);
+      if (pendingSyncRender && !sheetEl.open && !composing && !Object.keys(dirty).length) { pendingSyncRender = false; renderKeepFocus(); }
     }, 600);
   }
 
@@ -3606,6 +3682,7 @@
     var editing = entryId ? (item.log || []).filter(function (e) { return e.id === entryId; })[0] : null;
     var html = buildLogSheetHtml(item, editing, 0);
     openSheet(html, { kind: 'log', itemId: item.id, entryId: editing ? editing.id : null, triedSubmit: false, savedCount: 0 }, triggerEl, '#sl-date');
+    unstashSheet();
     refreshLogSheetState(false);
   }
 
@@ -3809,10 +3886,10 @@
           var bLog = (stBase.months[ym] && stBase.months[ym].logged) || 0;
           var aLog = (stWith.months[ym] && stWith.months[ym].logged) || 0;
           var creditP = Math.max(0, Math.round((Math.min(aLog, R.monthCap) - Math.min(bLog, R.monthCap)) * 10) / 10);
-          impactEl.textContent = '這筆可認列 ' + creditP + ' 小時・' + mm + ' 月累計 ' + aLog + ' 小時（本學期可認列 ' + stWith.counted + ' 小時）';
+          impactEl.textContent = '這筆可認列 ' + creditP + ' 小時・' + mm + ' 月累計 ' + aLog + ' 小時（本學期可認列 ' + (stWith.counted + (item.def.semUsed || 0)) + ' 小時）';
         }
       } else {
-        impactEl.textContent = '這筆可認列 0 小時・本學期累計 ' + stBase.counted + ' 小時';
+        impactEl.textContent = '這筆可認列 0 小時・本學期累計 ' + (stBase.counted + (item.def.semUsed || 0)) + ' 小時';
       }
     }
     return errors;
@@ -3904,7 +3981,8 @@
         '<button type="button" class="btn primary" id="sg-submit-btn" data-act="sign-submit" disabled>完成簽名</button>' +
       '</div>';
 
-    openSheet(html, { kind: 'sign', itemId: item.id, fullscreen: true }, triggerEl, null);
+    openSheet(html, { kind: 'sign', itemId: item.id, fullscreen: true, seen: LX.contentHash(item) }, triggerEl, null);
+    unstashSheet();
     var canvas = document.getElementById('sg-canvas');
     signPadCtrl = window.LXSignPad ? LXSignPad.mount(canvas, { onChange: refreshSignSheetState }) : null;
     refreshSignSheetState();
@@ -3928,6 +4006,7 @@
       '</div>' +
       '<div class="sheet-body">' +
         '<p class="wrap">把下面的連結傳給' + LX.esc(mentorLabel(item.plan)) + '，老師用自己的手機打開就能簽名，不需要帳號。</p>' +
+        '<div class="callout warn wrap" style="margin-top:12px"><b>示範站請按「用這台裝置開啟」試簽。</b>示範資料只存在這個瀏覽器，連結傳到別台裝置會顯示已失效；正式版才能在老師的手機上開。</div>' +
         (hadActiveLink ? '<div class="callout warn wrap" style="margin-top:12px">已重新產生新的簽名連結，先前產生的舊連結已立即失效。</div>' : '') +
         '<div class="field" style="margin-top:14px">' +
           '<label class="label" for="sg-link-url">簽名連結</label>' +
@@ -3939,7 +4018,7 @@
           (canShare ? '<button type="button" class="btn" data-act="share-sign-link">' + ICONS.share + '<span>分享</span></button>' : '') +
           '<a class="btn" href="' + LX.esc(url) + '" target="_blank" rel="noopener">' + ICONS.ext + '<span>用這台裝置開啟（示範）</span></a>' +
         '</div>' +
-        '<div class="callout warn wrap" style="margin-top:14px">示範版才會把連結顯示在這裡；正式版由系統寄到老師的校內信箱，老師要先輸入信箱收到的驗證碼才能簽名，學生拿不到連結。</div>' +
+        '<div class="callout warn wrap" style="margin-top:14px">連結顯示在這裡也是示範版才有；正式版由系統寄到老師的校內信箱，老師要先輸入信箱收到的驗證碼才能簽名，學生拿不到連結。</div>' +
         '<div class="callout info wrap" style="margin-top:10px">連結 72 小時內有效，且為一次性使用；若重新產生連結，先前產生的舊連結會立即失效。老師簽完後這裡會自動更新。</div>' +
       '</div>' +
       '<div class="sheet-foot">' +
@@ -4070,6 +4149,7 @@
   /* ---------- 主渲染 ---------- */
   function render() {
     var stu = currentStudent();
+    dirty = {};
     if (!stu) {
       currentItemId = null;
       lastRenderedState = null;
@@ -4088,6 +4168,7 @@
     }
     if (r.name === 'home') { lastRenderedState = null; lastRenderedSignStatus = null; pageEl.innerHTML = renderHome(stu); }
     else if (r.name === 'plan') { lastRenderedState = null; lastRenderedSignStatus = null; pageEl.innerHTML = renderPlan(stu, r.id); }
+    else if (r.name === 'apply') { lastRenderedState = null; lastRenderedSignStatus = null; pageEl.innerHTML = renderApply(stu); }
     else if (r.name === 'all') { lastRenderedState = null; lastRenderedSignStatus = null; pageEl.innerHTML = renderAll(stu); }
     else if (r.name === 'activities') {
       lastRenderedState = null; lastRenderedSignStatus = null;
@@ -4103,7 +4184,32 @@
     else { lastRenderedState = null; lastRenderedSignStatus = null; pageEl.innerHTML = renderNotFound(stu); }
   }
 
+  /* 重畫後焦點放回同一個控制項；在表單欄位裡的話，連游標位置一起還原 */
+  function renderKeepFocus() {
+    var a = document.activeElement, info = captureFocusTarget(a), s = null, e = null, field = null;
+    if (a && a.closest && a.closest('#lx-form')) {
+      var list = a.closest('[data-rows-list]');
+      if (a.name) field = '#lx-form [name="' + a.name + '"]';
+      else if (list && a.getAttribute('data-row-col')) {
+        var groups = Array.prototype.slice.call(list.querySelectorAll('.rowgroup'));
+        field = { list: list.getAttribute('data-rows-list'), i: groups.indexOf(a.closest('.rowgroup')), col: a.getAttribute('data-row-col') };
+      }
+      try { s = a.selectionStart; e = a.selectionEnd; } catch (err) { /* date、select 沒有游標 */ }
+    }
+    renderPreservingComment();
+    if (field) {
+      var el = null;
+      if (typeof field === 'string') el = pageEl.querySelector(field);
+      else {
+        var g = pageEl.querySelectorAll('[data-rows-list="' + field.list + '"] .rowgroup')[field.i];
+        el = g && g.querySelector('[data-row-col="' + field.col + '"]');
+      }
+      if (el && focusElSafely(el)) { try { if (s != null) el.setSelectionRange(s, e); } catch (err2) { /* ignore */ } }
+    } else if (info) restoreFocusTarget(info);
+  }
+
   function renderPreservingComment() {
+    if (draftTimer) flushDraftNow(false);   // 重畫前先把剛打的字存好
     var commentEl = document.getElementById('lx-comment-input');
     var savedComment = commentEl ? commentEl.value : '';
     render();
@@ -4169,6 +4275,7 @@
     var el = e.target.closest('[data-act]');
     if (!el) return;
     var act = el.getAttribute('data-act');
+    if (Date.now() - sheetClosedAt < 350 && e.detail > 1) return;   // 在面板按鈕上連點兩下，第二下不能落到底下的按鈕
 
     if (act === 'skip-main') {
       var mainEl = pageEl.querySelector('main.page');
@@ -4245,12 +4352,12 @@
     }
     if (act === 'notice-filter') {
       noticeFilter = el.getAttribute('data-filter') || '全部';
-      render();
+      renderKeepFocus();
       return;
     }
     if (act === 'activity-filter') {
       activityFilter = el.getAttribute('data-filter') || '全部';
-      render();
+      renderKeepFocus();
       return;
     }
     if (act === 'toggle-save-activity') {
@@ -4258,7 +4365,7 @@
       var savId = el.getAttribute('data-activity-id');
       if (!savStu || !savId) return;
       var nowSaved = runLocal(function () { return LX.toggleSaved(savStu.id, savId); });
-      render();
+      renderKeepFocus();
       showToast(nowSaved ? '已收藏活動' : '已取消收藏');
       return;
     }
@@ -4289,6 +4396,24 @@
       } else {
         copyTextWithFallback(shUrl, '已複製活動連結');
       }
+      return;
+    }
+    if (act === 'apply-plan') {
+      var apStu = currentStudent(), apType = el.getAttribute('data-type');
+      var np = apStu && runLocal(function () { return LX.createPlan(apStu.id, apType); });
+      if (!np) { render(); showToast('這個面向目前不能申請，畫面已更新'); return; }
+      navIntent = 'forward';
+      location.hash = '#/item/' + np.id + '-' + LX.ITEM_DEFS[apType][0].key;
+      showToast('已建立「' + LX.PLAN_TYPES[apType].name + '」，請填寫申請表');
+      return;
+    }
+    if (act === 'cancel-plan') {
+      var cpId = el.getAttribute('data-plan'), cp = LX.plan(cpId), cpStu = currentStudent();
+      if (!cp || !cpStu || cp.studentId !== cpStu.id) return;
+      if (!window.confirm('確定要取消「' + LX.PLAN_TYPES[cp.type].name + '」的申請嗎？已填的內容會一起刪除，無法復原。')) return;
+      var okCp = runLocal(function () { return LX.cancelPlan(cpId); });
+      if (okCp) { navIntent = 'back'; location.hash = '#/'; } else render();
+      showToast(okCp ? '已取消申請' : '申請表已經送出過，不能取消');
       return;
     }
     if (act === 'mark-all-read') {
@@ -4330,6 +4455,7 @@
       var mKey = el.getAttribute('data-key');
       var mErr = pageEl.querySelector('[data-err-for="' + mKey + '"]');
       if (mErr) mErr.innerHTML = '';
+      dirty[mKey] = true;
       scheduleDraftSave();
       return;
     }
@@ -4340,8 +4466,9 @@
       var arrA = Array.isArray(dataA[addKey]) ? dataA[addKey].slice() : [];
       arrA.push({});
       dataA[addKey] = arrA;
+      dirty[addKey] = true;
       if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
-      runLocal(function () { LX.saveDraft(item.id, dataA); });
+      runLocal(function () { LX.saveDraft(item.id, pickDirty(dataA)); });
       renderPreservingComment();
       var newList = pageEl.querySelectorAll('[data-rows-list="' + addKey + '"] .rowgroup');
       if (newList.length) {
@@ -4360,15 +4487,16 @@
       var arrD = prevArr.slice();
       arrD.splice(delIdx, 1);
       dataD[delKey] = arrD;
+      dirty[delKey] = true;
       if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
-      runLocal(function () { LX.saveDraft(item.id, dataD); });
+      runLocal(function () { LX.saveDraft(item.id, pickDirty(dataD)); });
       renderPreservingComment();
       var hasContent = removedRow && Object.keys(removedRow).some(function (k) { return String(removedRow[k] || '').trim(); });
       if (hasContent) {
         showToast('已刪除第 ' + (delIdx + 1) + ' 項', function () {
           var latest = LX.item(item.id);
           if (!latest || !LX.editable(latest)) return;
-          var restoreData = Object.assign({}, latest.data || {});
+          var restoreData = {};
           restoreData[delKey] = prevArr;
           runLocal(function () { LX.saveDraft(item.id, restoreData); });
           renderPreservingComment();
@@ -4427,17 +4555,12 @@
     }
     if (act === 'del-file') {
       var fId = el.getAttribute('data-file');
+      var atF = (item.files || []).map(function (o) { return o.id; }).indexOf(fId);
       var removedF = runLocal(function () { return LX.removeFile(item.id, fId); });
       renderPreservingComment();
       if (removedF) {
         showToast('已移除檔案', function () {
-          runLocal(function () {
-            if (LX.SIS && removedF.source === LX.SIS.name && removedF.slot) {
-              LX.fetchFromSIS(item.id, removedF.slot);
-            } else {
-              LX.addFile(item.id, { name: removedF.name, size: removedF.size, type: removedF.type }, removedF.slot);
-            }
-          });
+          runLocal(function () { LX.restoreFile(item.id, removedF, atF); });
           renderPreservingComment();
         }, 5000);
       }
@@ -4489,15 +4612,14 @@
     if (act === 'del-log') {
       var eId = el.getAttribute('data-entry');
       var wasValidDel = item.def.sup && LX.signStatus(item) === 'valid';
+      var atE = (item.log || []).map(function (o) { return o.id; }).indexOf(eId);
       var removedE = runLocal(function () { return LX.removeLog(item.id, eId); });
       var freshDel = LX.item(item.id);
       var becameStaleDel = wasValidDel && freshDel && LX.signStatus(freshDel) === 'stale';
       renderPreservingComment();
       if (removedE) {
         showToast(becameStaleDel ? '已刪除紀錄（內容已變動，需請老師重新簽名）' : '已刪除一筆紀錄', function () {
-          var copy = Object.assign({}, removedE);
-          delete copy.id;
-          runLocal(function () { LX.upsertLog(item.id, copy); });
+          runLocal(function () { LX.restoreLog(item.id, removedE, atE); });
           renderPreservingComment();
         }, 5000);
       }
@@ -4537,12 +4659,25 @@
       var isEdit = !!entry.id;
       var wasValidLog = item.def.sup && LX.signStatus(item) === 'valid';
       try {
-        runLocal(function () { LX.upsertLog(item.id, entry); });
+        var savedEntry = runLocal(function () { return LX.upsertLog(item.id, entry); });
         var freshLog = LX.item(item.id);
+        if (!savedEntry) {   // 別的分頁已經送出，或刪掉了正在改的這一筆：不關面板，打好的內容留著
+          var gone = freshLog && LX.editable(freshLog);
+          if (gone) activeSheet.entryId = null;
+          var slErr = document.getElementById('sl-err');
+          if (slErr) slErr.innerHTML = '<div class="callout danger wrap" role="alert" style="margin-top:12px">' + (gone
+            ? '這筆紀錄已在別的分頁刪除。再按一次「儲存」會存成新的一筆。' : '這個項目已經送出，不能再改學習紀錄；要修改請先到項目頁按「撤回修改」。內容還沒存，請先複製。') + '</div>';
+          if (saveBtn) saveBtn.disabled = false;
+          if (saveNextBtn) saveNextBtn.disabled = false;
+          return;
+        }
+        activeSheet.saved = true;
+        delete sheetStash[stashKey(activeSheet)];
         var becameStaleLog = wasValidLog && freshLog && LX.signStatus(freshLog) === 'stale';
         if (keepOpen && !isEdit && freshLog) {
           var nextCount = (activeSheet.savedCount || 0) + 1;
           activeSheet.entryId = null;
+          activeSheet.saved = false;
           activeSheet.triedSubmit = false;
           activeSheet.savedCount = nextCount;
           renderPreservingComment();
@@ -4646,11 +4781,25 @@
             title: sgTitle,
             comment: sgComment,
             img: imgData,
+            seen: activeSheet.seen,
             method: '當面簽名',
             device: window.LXSignPad ? LXSignPad.deviceDesc() : ''
           });
         });
+        if (sRes.changed) {   // 開著面板時別的分頁改了內容：重開面板給老師看最新版，姓名與評語帶回來
+          stashSheet();
+          var kept = sheetStash[stashKey(activeSheet)];
+          signingNow = false;
+          openSignInPersonSheet(LX.item(curSignItem.id), null);
+          if (kept) delete sheetStash[stashKey(activeSheet)];
+          var chErr = document.getElementById('sg-err');
+          if (chErr) chErr.innerHTML = '<div class="callout danger wrap" role="alert" style="margin-top:12px">' + LX.esc(sRes.msg) + '</div>';
+          sheetEl.querySelector('.sheet-body').scrollTop = 0;
+          showToast(sRes.msg, null, 5000);
+          return;
+        }
         if (sRes.ok) {
+          activeSheet.saved = true;
           var targetAfterSign = closeSheet(false, true);
           renderPreservingComment();
           showToast('已取得老師簽名');
@@ -4845,6 +4994,7 @@
           }
         }
       }
+      markDirty(e.target);
       scheduleDraftSave();
     }
   });
@@ -4895,6 +5045,7 @@
         var fErr = pageEl.querySelector('[data-err-for="' + cKey + '"]');
         if (fErr) fErr.innerHTML = '';
       }
+      markDirty(target);
       scheduleDraftSave();
     }
   });
@@ -4919,6 +5070,8 @@
     }
   });
 
+  appEl.addEventListener('compositionstart', function () { composing = true; });
+  appEl.addEventListener('compositionend', function () { composing = false; });
   appEl.addEventListener('focusout', function () {
     if (!pendingSyncRender) return;
     setTimeout(function () {
@@ -4954,8 +5107,10 @@
     e.preventDefault();
     closeSheet(false, false);
   });
+  var sheetDownOut = false;   // 按下時就在面板外才算點背景；拖曳選字放開時滑到面板外不算
+  sheetEl.addEventListener('pointerdown', function (e) { sheetDownOut = e.target === sheetEl; });
   sheetEl.addEventListener('click', function (e) {
-    if (e.target === sheetEl) {
+    if (e.target === sheetEl && sheetDownOut) {
       var rect = sheetEl.getBoundingClientRect();
       var inside = e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom;
       if (!inside) closeSheet(false, false);
@@ -4988,6 +5143,7 @@
     }
     flushDraftNow(false);
     if (sheetEl.open) {
+      stashSheet();
       destroySignPad();
       activeSheet = null;
       lastSheetTrigger = null;
@@ -5030,6 +5186,8 @@
     currentRouteHash = nextHash;
 
     render();
+    var h1 = pageEl.querySelector('h1');   // 換頁後焦點移到新頁標題，鍵盤與報讀軟體才知道已經換頁
+    if (h1) { h1.setAttribute('tabindex', '-1'); focusElSafely(h1); }
     window.scrollTo(0, targetY);
     if (targetY > 0 && window.requestAnimationFrame) {
       window.requestAnimationFrame(function () {
@@ -5087,6 +5245,12 @@
       return;
     }
 
+    if (isTyping() && !sheetEl.open && draftTimer === null && !composing && !Object.keys(dirty).length) {   // 游標停在欄位裡但沒有未存的修改：直接換成最新內容
+      renderKeepFocus();
+      if (stateChanged && fresh) showToast('狀態已更新：' + LX.stateMeta(LX.displayState(fresh)).label, null, 3800);
+      else if (signJustValid && fresh) showToast('已收到 ' + (fresh.sign ? fresh.sign.name + ' 老師' : '指導老師') + '的簽名', null, 4200);
+      return;
+    }
     if (isTyping() || sheetEl.open || draftTimer !== null) {
       pendingSyncRender = true;
       if (stateChanged && fresh) {

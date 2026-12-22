@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: 東海大學勵學基金平台 API（草案）
-  version: 0.6.0
+  version: 0.7.0
   description: |
     對應示範站前端資料層 `assets/data.js`（window.LX）。前端的讀寫都經過 LX，正式版以同名函式改接本 API。
     讀取可由登入後抓回的快取同步回傳；寫入要等伺服器回應，畫面裡呼叫寫入函式的地方要改成 await（見接入說明第六節）。
@@ -9,6 +9,8 @@ info:
     - 會改資料的請求都要帶 `X-CSRF-Token`；修改項目要帶 `If-Match: <version>`（樂觀鎖）。
     - 時間一律 ISO 8601（含 +08:00）；金額為新台幣整數。
     - 錯誤格式統一為 application/problem+json（RFC 9457）。
+    - 需要登入的操作都可能回 401（沒登入或 Session 過期）與 403（角色不符，或不是自己的資料），見 components.responses，各操作不再逐一列出。
+    - auditor（唯讀稽核）只能呼叫 office、payout 兩類的 GET；所有寫入一律 403。
 servers:
   - url: https://lixue.thu.edu.tw/api/v1
     description: 建議的正式網址（待電算中心確認）
@@ -25,11 +27,13 @@ paths:
     get:
       tags: [auth]
       summary: 導向學校 OAuth2 授權頁（authorization code＋PKCE）
+      security: []
       responses: { '302': { description: 導向 https://oauth.thu.edu.tw/v1/index.php/oauth/authorize } }
   /auth/callback:
     get:
       tags: [auth]
       summary: OAuth2 回呼；以學號／人事代號查身分，建立 Session 後導向學生端或後台
+      security: []
       parameters:
         - { name: code, in: query, required: true, schema: { type: string } }
         - { name: state, in: query, required: true, schema: { type: string } }
@@ -59,6 +63,24 @@ paths:
         '200':
           description: 計畫陣列，內含各應繳項目
           content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Plan' } } } }
+    post:
+      tags: [student]
+      summary: 申請新計畫（LX.createPlan）；建立計畫與它的全部應繳項目，接著填申請表
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [type], properties: { type: { type: string, enum: [practice, cross, peer, liberal, ucan, common] } } } } } }
+      responses:
+        '201': { description: 新計畫與項目, content: { application/json: { schema: { $ref: '#/components/schemas/Plan' } } } }
+        '409': { description: 申請已截止，或這學期已經有這個面向的計畫 }
+  /me/plan-openings:
+    get:
+      tags: [student]
+      summary: 各面向現在能不能申請、截止時間與原因（LX.applyInfo）
+      responses: { '200': { description: '[{ type, ok, reason, due, planId }]' } }
+  /me/plans/{planId}:
+    parameters: [ { name: planId, in: path, required: true, schema: { type: string, format: uuid } } ]
+    delete:
+      tags: [student]
+      summary: 取消申請（LX.cancelPlan）；只限還沒送出過任何項目的計畫
+      responses: { '204': { description: OK }, '409': { description: 已經送出過，不能取消 } }
   /items/{itemId}:
     parameters: [ { $ref: '#/components/parameters/ItemId' } ]
     get:
@@ -74,7 +96,8 @@ paths:
       summary: 存草稿（LX.saveDraft）；內容一改，既有簽名會變成 stale
       parameters: [ { $ref: '#/components/parameters/IfMatch' } ]
       requestBody:
-        content: { application/json: { schema: { type: object, properties: { data: { type: object } } } } }
+        description: 只傳這次改過的欄位，伺服器逐欄合併；沒改的欄位不要傳，以免蓋掉另一個分頁剛存的內容
+        content: { application/json: { schema: { type: object, required: [data], properties: { data: { type: object } } } } }
       responses:
         '200': { description: 新的項目內容 }
         '409': { description: 項目已被送出或在別處修改過 }
@@ -84,13 +107,13 @@ paths:
       tags: [student]
       summary: 新增學習紀錄（LX.upsertLog）
       requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/LogEntry' } } } }
-      responses: { '201': { description: 已新增，回傳 logStats 試算 } }
+      responses: { '201': { description: 已新增，回傳 logStats 試算 }, '409': { description: 項目已送出，不能再改 }, '422': { description: 起訖時間和同一天的另一筆重疊，或時數、日期格式不對 } }
   /items/{itemId}/log/{entryId}:
     parameters:
       - { $ref: '#/components/parameters/ItemId' }
       - { name: entryId, in: path, required: true, schema: { type: string, format: uuid } }
-    put: { tags: [student], summary: 修改紀錄（LX.upsertLog）, requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/LogEntry' } } } }, responses: { '200': { description: OK } } }
-    delete: { tags: [student], summary: 刪除紀錄（LX.removeLog）, responses: { '204': { description: OK } } }
+    put: { tags: [student], summary: 修改紀錄（LX.upsertLog）；刪除後按復原也用同一個 id 存回（LX.restoreLog）, requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/LogEntry' } } } }, responses: { '200': { description: OK }, '404': { description: 這筆紀錄已被刪除 }, '409': { description: 項目已送出，不能再改 } } }
+    delete: { tags: [student], summary: 刪除紀錄（LX.removeLog）, responses: { '204': { description: OK }, '409': { description: 項目已送出，不能再改 } } }
   /items/{itemId}/files:
     parameters: [ { $ref: '#/components/parameters/ItemId' } ]
     post:
@@ -103,7 +126,10 @@ paths:
       responses: { '201': { description: '{ fileId, uploadUrl, expiresAt }' } }
   /items/{itemId}/files/{fileId}:
     parameters: [ { $ref: '#/components/parameters/ItemId' }, { name: fileId, in: path, required: true, schema: { type: string, format: uuid } } ]
-    delete: { tags: [student], summary: 移除附件（LX.removeFile；審核中與已通過的項目不能移除）, responses: { '204': { description: OK } } }
+    delete: { tags: [student], summary: 移除附件（LX.removeFile；審核中與已通過的項目不能移除）, responses: { '204': { description: OK }, '409': { description: 項目已送出，不能再改 } } }
+  /items/{itemId}/files/{fileId}/restore:
+    parameters: [ { $ref: '#/components/parameters/ItemId' }, { name: fileId, in: path, required: true, schema: { type: string, format: uuid } } ]
+    post: { tags: [student], summary: 復原剛移除的附件（LX.restoreFile）；內容和移除前相同，原本的簽名仍有效, responses: { '200': { description: OK }, '409': { description: 項目已送出，或同一欄位已換成新檔 } } }
   /items/{itemId}/comments:
     parameters: [ { $ref: '#/components/parameters/ItemId' } ]
     post:
@@ -116,12 +142,14 @@ paths:
     post:
       tags: [student]
       summary: 送出（LX.submit）；伺服器重跑 missingDetail()（含申請是否已通過、時數規則）與簽名雜湊驗證
+      requestBody: { content: { application/json: { schema: { type: object, properties: { note: { type: string, maxLength: 1000, description: 給承辦老師的話（選填） } } } } } }
       responses:
         '200': { description: '{ state: submitted }' }
+        '409': { description: 已送出或已通過，不能重複送出 }
         '422': { description: '還缺什麼（missing 陣列），與前端提示一致', content: { application/problem+json: {} } }
   /items/{itemId}/withdraw:
     parameters: [ { $ref: '#/components/parameters/ItemId' } ]
-    post: { tags: [student], summary: 撤回修改（審核前，LX.withdraw）, responses: { '200': { description: OK } } }
+    post: { tags: [student], summary: 撤回修改（審核前，LX.withdraw）, responses: { '200': { description: OK }, '409': { description: 已經審核完，不能撤回 } } }
 
   /items/{itemId}/signatures:
     parameters: [ { $ref: '#/components/parameters/ItemId' } ]
@@ -132,6 +160,7 @@ paths:
         content: { application/json: { schema: { $ref: '#/components/schemas/SignatureInput' } } }
       responses:
         '201': { description: 已簽名，verified_by 記為 in_person, content: { application/json: { schema: { $ref: '#/components/schemas/Signature' } } } }
+        '409': { description: 內容在老師看的時候被改過（contentHash 不符），要重新顯示內容再簽 }
         '422': { description: 內容未完成，不能簽 }
     delete:
       tags: [signature]
@@ -166,7 +195,7 @@ paths:
       summary: 老師送出簽名（LX.signByToken）：先驗證寄到同一校內信箱的 6 位數驗證碼（或改走校內 SSO），再存簽名；每個 IP 每分鐘最多 10 次
       security: []
       requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/LinkSignatureInput' } } } }
-      responses: { '201': { description: 已簽名，連結作廢 }, '401': { description: 驗證碼錯誤或過期 }, '410': { description: 已失效 } }
+      responses: { '201': { description: 已簽名，連結作廢 }, '401': { description: 驗證碼錯誤或過期 }, '409': { description: 內容在老師看的時候被改過（contentHash 不符） }, '410': { description: 已失效 } }
 
   /me/notices:
     get:
@@ -223,20 +252,24 @@ paths:
     parameters: [ { $ref: '#/components/parameters/ItemId' } ]
     post:
       tags: [office]
-      summary: 通過（LX.approve）；同一交易內依規則核定勵學金（LX.syncAwards）
-      responses: { '200': { description: '{ state: approved, awardsCreated: [...] }' }, '409': { description: 狀態已變更（例如學生剛撤回） } }
+      summary: 通過（LX.approve）；同一交易內依規則核定勵學金（LX.syncAwards）。If-Match 帶畫面上那一版，避免審到沒看過的內容
+      parameters: [ { $ref: '#/components/parameters/IfMatch' } ]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { text: { type: string, maxLength: 2000, description: 給學生的話（選填） } } } } } }
+      responses: { '200': { description: '{ state: approved, awardsCreated: [...] }' }, '409': { description: 狀態或內容已變更（例如學生剛撤回，或撤回後重新送出） } }
   /items/{itemId}/return:
     parameters: [ { $ref: '#/components/parameters/ItemId' } ]
     post:
       tags: [office]
       summary: 退回（LX.returnItem），原因至少 10 字
+      parameters: [ { $ref: '#/components/parameters/IfMatch' } ]
       requestBody: { content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string, minLength: 10 } } } } } }
-      responses: { '200': { description: OK } }
+      responses: { '200': { description: OK }, '409': { description: 狀態或內容已變更 } }
   /items/{itemId}/reopen:
     parameters: [ { $ref: '#/components/parameters/ItemId' } ]
     post:
       tags: [office]
       summary: 撤銷通過（LX.reopen）；回到審核中，並作廢因此核定、還沒排入批次的勵學金
+      description: 撤銷申請後直接恢復通過，沿用原本的通過日計算時數；撤銷後改成退回，學生重送再通過，才用新的通過日。
       requestBody: { content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string, minLength: 2, maxLength: 200 } } } } } }
       responses: { '200': { description: '{ awardsRemoved }' }, '409': { description: 勵學金已排入撥款批次，或申請之後已有項目送出 } }
   /office/notices:
@@ -248,7 +281,7 @@ paths:
       responses: { '201': { description: OK } }
   /office/notices/{noticeId}:
     parameters: [ { $ref: '#/components/parameters/NoticeId' } ]
-    patch: { tags: [office], summary: 編輯或置頂（LX.updateNotice）, responses: { '200': { description: OK } } }
+    patch: { tags: [office], summary: 編輯或置頂（LX.updateNotice）；只改置頂不算編輯過, requestBody: { content: { application/json: { schema: { type: object, minProperties: 1, properties: { title: { type: string, minLength: 1 }, body: { type: string, minLength: 10 }, cat: { type: string, enum: [重要, 提醒, 活動, 說明] }, pinned: { type: boolean } } } } } }, responses: { '200': { description: OK } } }
     delete: { tags: [office], summary: 刪除（軟刪除，LX.deleteNotice）, responses: { '204': { description: OK } } }
   /office/notices/{noticeId}/stats:
     parameters: [ { $ref: '#/components/parameters/NoticeId' } ]
@@ -259,10 +292,10 @@ paths:
     parameters: [ { $ref: '#/components/parameters/PlanType' }, { $ref: '#/components/parameters/ItemKey' } ]
     put:
       tags: [office]
-      summary: 延長收件（LX.extendDue），可同時發公告
+      summary: 延長收件（LX.extendDue），可同時發公告；再次延長時，上一則延長公告自動撤下
       requestBody: { content: { application/json: { schema: { type: object, required: [dueAt], properties: { dueAt: { type: string, format: date-time }, notify: { type: boolean } } } } } }
-      responses: { '200': { description: OK }, '422': { description: 新截止不得早於原截止 } }
-    delete: { tags: [office], summary: 恢復原截止（LX.clearDue）, responses: { '204': { description: OK } } }
+      responses: { '200': { description: OK }, '422': { description: 新截止要晚於原截止，也要晚於現在 } }
+    delete: { tags: [office], summary: 恢復原截止（LX.clearDue），並撤下當時一起發布的延長公告, responses: { '204': { description: OK } } }
   /office/deadlines/{planType}/{key}/pending:
     parameters: [ { $ref: '#/components/parameters/PlanType' }, { $ref: '#/components/parameters/ItemKey' } ]
     get: { tags: [office], summary: 尚未送出的學生（LX.pendingFor），供「提醒未繳者」, responses: { '200': { description: 學號陣列 } } }
@@ -271,6 +304,7 @@ paths:
     post:
       tags: [office]
       summary: 新增活動資訊（LX.postActivity）；報名仍在各單位或活動報名系統
+      requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/ActivityInput' } } } }
       responses: { '201': { description: OK } }
   /office/activities/{activityId}:
     parameters: [ { $ref: '#/components/parameters/ActivityId' } ]
@@ -285,7 +319,7 @@ paths:
     post:
       tags: [payout]
       summary: 確認各單位匯入的認列（LX.reviewCredits）；通過後才能排入撥款批次
-      description: 可一次送多筆。`reject` 必須附原因，學生端會看到；`reopen` 把誤按不認列的恢復成待確認。每筆決定寫入稽核紀錄，已處理過的項目略過不重複計算。
+      description: 可一次送多筆。`reject` 必須附原因，學生端會看到；`reopen` 把誤按不認列的、或誤按通過但還沒排入批次的，恢復成待確認。每筆決定寫入稽核紀錄，已處理過的項目略過不重複計算。
       requestBody:
         content:
           application/json:
@@ -303,14 +337,14 @@ paths:
       tags: [payout]
       summary: 核定金額（LX.setAwardAmount；博雅、共通職能）；amount 傳 null 表示退回待核定重填（LX.clearAwardAmount）。已排入批次者回 409
       requestBody: { content: { application/json: { schema: { type: object, required: [amount], properties: { amount: { type: [integer, 'null'], minimum: 0, maximum: 100000 } } } } } }
-      responses: { '200': { description: OK } }
+      responses: { '200': { description: OK }, '409': { description: 已排入撥款批次，或這筆金額是系統依規則算出來的 } }
   /office/batches:
     get: { tags: [payout], summary: 撥款批次列表（LX.batches）, responses: { '200': { description: 批次陣列, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Batch' } } } } } } }
     post:
       tags: [payout]
       summary: 建立撥款批次（LX.createBatch）；可分批，也可期末一次
       requestBody: { content: { application/json: { schema: { type: object, required: [awardIds], properties: { title: { type: string, maxLength: 40 }, month: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$', description: 歸屬月份，會計用 }, awardIds: { type: array, items: { type: string } } } } } } }
-      responses: { '201': { description: 已建立草稿批次, content: { application/json: { schema: { $ref: '#/components/schemas/Batch' } } } } }
+      responses: { '201': { description: 已建立草稿批次, content: { application/json: { schema: { $ref: '#/components/schemas/Batch' } } } }, '409': { description: 勾選的項目已被排入其他批次，或還沒確認、沒有金額 } }
   /office/batches/{batchId}:
     parameters: [ { $ref: '#/components/parameters/BatchId' } ]
     delete: { tags: [payout], summary: 刪除空的草稿批次（LX.deleteBatch）, responses: { '204': { description: OK }, '409': { description: 批次內還有項目，或已送出 } } }
@@ -319,21 +353,21 @@ paths:
     delete: { tags: [payout], summary: 把一筆勵學金移出草稿批次（LX.removeFromBatch）, responses: { '204': { description: OK }, '409': { description: 批次已送出 } } }
   /office/batches/{batchId}/check:
     parameters: [ { $ref: '#/components/parameters/BatchId' } ]
-    get: { tags: [payout], summary: 送出前的最後確認（LX.checkBatch）：筆數、合計、每位學生合計、缺帳戶與未核定金額, responses: { '200': { description: '{ count, total, students, missingAccount, nullAmount }' } } }
+    get: { tags: [payout], summary: 送出前的最後確認（LX.checkBatch）：筆數、合計、每位學生合計、缺帳戶與未核定金額, responses: { '200': { description: '{ sig, count, total, students, missingAccount, nullAmount }；sig 是清冊內容的指紋，送出時要帶回' } } }
   /office/batches/{batchId}/send:
     parameters: [ { $ref: '#/components/parameters/BatchId' } ]
     post:
       tags: [payout]
       summary: 送出納組（LX.markBatch sent）；重跑最後確認，產生出納格式檔並寫稽核
-      requestBody: { content: { application/json: { schema: { type: object, required: [confirmedCount, confirmedTotal], properties: { confirmedCount: { type: integer }, confirmedTotal: { type: integer }, note: { type: string, maxLength: 200 } } } } } }
-      responses: { '200': { description: OK }, '409': { description: 確認後內容有變動，筆數或合計與畫面不符 }, '422': { description: 缺撥款帳戶或金額未核定 } }
+      requestBody: { content: { application/json: { schema: { type: object, required: [sig], properties: { sig: { type: string, description: 承辦核對的那份清冊的指紋（check 回傳） }, note: { type: string, maxLength: 200 } } } } } }
+      responses: { '200': { description: OK }, '409': { description: 核對之後清冊被改過，要重新核對 }, '422': { description: 缺撥款帳戶或金額未核定 } }
   /office/batches/{batchId}/paid:
     parameters: [ { $ref: '#/components/parameters/BatchId' } ]
     post:
       tags: [payout]
-      summary: 登錄入帳日（LX.markBatch paid）；也可由出納系統回呼
-      requestBody: { content: { application/json: { schema: { type: object, properties: { paidAt: { type: string, format: date } } } } } }
-      responses: { '200': { description: OK } }
+      summary: 登錄或更正入帳日（LX.markBatch paid）；也可由出納系統回呼
+      requestBody: { content: { application/json: { schema: { type: object, required: [paidAt], properties: { paidAt: { type: string, format: date } } } } } }
+      responses: { '200': { description: OK }, '409': { description: 批次還沒送出納組 }, '422': { description: 入帳日早於送出日或晚於今天 } }
   /office/batches/{batchId}/export.csv:
     parameters: [ { $ref: '#/components/parameters/BatchId' } ]
     get: { tags: [payout], summary: 匯出撥款清冊（身分證字號與完整帳號由後端向東海學生資訊網即時查詢後組檔、不落地；下載需二次驗證並寫稽核）, responses: { '200': { description: text/csv } } }
@@ -344,7 +378,7 @@ paths:
       summary: 外部單位匯入認列（LX.importCredits）：職涯輔導、勞作教育、學務處活動
       description: |
         以單位金鑰做 HMAC-SHA256 簽章：`X-Lixue-Unit`、`X-Lixue-Timestamp`、`X-Lixue-Signature: hex(hmac(key, timestamp + "." + body))`，
-        時間誤差超過 5 分鐘拒絕。每筆以 `ref` 冪等，重送不會重複核定。
+        時間誤差超過 5 分鐘拒絕。每筆以 `ref` 冪等，重送不會重複核定；先前被標為不認列、這次金額不同的，更新原本那一筆並回到待確認。活動日期晚於今天的不收。
         匯入的認列先列為「待確認」（review = pending），由勵學基金辦公室確認後（`POST /office/awards/review`）才能排入撥款批次，再整批送交出納組。
       security: [ { unitHmac: [] } ]
       requestBody:
@@ -357,12 +391,22 @@ paths:
       tags: [integration]
       summary: 各單位推送活動資訊（博雅書院、實習與學生成就中心、課外活動組…），以對方活動編號冪等
       security: [ { unitHmac: [] } ]
+      requestBody: { content: { application/json: { schema: { type: object, required: [activities], properties: { activities: { type: array, maxItems: 200, items: { $ref: '#/components/schemas/ActivityInput' } } } } } } }
       responses: { '200': { description: '{ upserted }' } }
   /integrations/eligibility:
     post:
       tags: [integration]
       summary: 生輔組名冊同步（每日）；只傳學號與是否具資格、生效日，不傳認定原因
       security: [ { unitHmac: [] } ]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [term, students]
+              properties:
+                term: { type: string, examples: ['115-1'] }
+                students: { type: array, items: { type: object, required: [studentNo, eligible, effectiveFrom], properties: { studentNo: { type: string }, eligible: { type: boolean }, effectiveFrom: { type: string, format: date }, effectiveTo: { type: [string, 'null'], format: date } } } }
       responses: { '200': { description: OK } }
   /integrations/disbursements/{batchId}:
     parameters: [ { $ref: '#/components/parameters/BatchId' } ]
@@ -370,6 +414,14 @@ paths:
       tags: [integration]
       summary: 出納系統回報入帳結果（成功日期或失敗原因，例如帳戶錯誤）
       security: [ { unitHmac: [] } ]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [results]
+              properties:
+                results: { type: array, items: { type: object, required: [studentNo, ok], properties: { studentNo: { type: string }, ok: { type: boolean }, paidAt: { type: string, format: date }, error: { type: string, description: 失敗原因 } } } }
       responses: { '200': { description: OK } }
 
 components:
@@ -385,6 +437,9 @@ components:
     PlanType: { name: planType, in: path, required: true, schema: { type: string, enum: [practice, cross, peer, liberal, ucan, common] } }
     ItemKey: { name: key, in: path, required: true, schema: { type: string } }
     IfMatch: { name: If-Match, in: header, required: true, schema: { type: string } }
+  responses:
+    Unauthorized: { description: 沒登入或 Session 過期, content: { application/problem+json: {} } }
+    Forbidden: { description: 角色不符，或不是自己的資料, content: { application/problem+json: {} } }
   schemas:
     Me:
       type: object
@@ -414,12 +469,14 @@ components:
         due: { type: string, format: date-time }
         origDue: { type: string, format: date-time }
         opens: { type: string, format: date-time }
+        logFrom: { type: string, format: date, description: 學習紀錄的登錄期間（kind 為 log 才有）；起算日不早於申請通過日 }
+        logTo: { type: string, format: date }
         data: { type: object }
         log: { type: array, items: { $ref: '#/components/schemas/LogEntry' } }
         files: { type: array, items: { type: object } }
         signStatus: { type: string, enum: [na, none, valid, stale] }
         signature: { $ref: '#/components/schemas/Signature' }
-        missing: { type: array, items: { type: string } }
+        missing: { type: array, description: 和 LX.missingDetail 相同, items: { type: object, properties: { key: { type: string }, kind: { type: string, enum: [field, rows, file, log, sign, open] }, msg: { type: string } } } }
         thread: { type: array, items: { type: object } }
         version: { type: integer }
     LogEntry:
@@ -435,18 +492,20 @@ components:
     LinkSignatureInput:
       type: object
       description: 簽名連結用。老師身分由連結決定，不從前端傳姓名
-      required: [otp, image]
+      required: [image, contentHash]
       properties:
-        otp: { type: string, pattern: '^\d{6}$', description: 寄到老師校內信箱的驗證碼；走校內 SSO 時免填 }
+        otp: { type: string, pattern: '^\d{6}$', description: 寄到老師校內信箱的驗證碼；沒有校內 SSO 登入狀態時必填，缺少回 401 }
+        contentHash: { type: string, description: 'GET /sign/{token} 回傳的那一版內容；不符回 409' }
         comment: { type: string, description: 期末成果評估表至少 10 字 }
         image: { type: string, description: 'data:image/png;base64,…' }
         device: { type: string }
     SignatureInput:
       type: object
       description: 當面簽名用。姓名與職稱由後端依 mentorId 從教師名錄帶出（示範站沒有名錄，才讓學生填姓名）
-      required: [mentorId, image]
+      required: [mentorId, image, contentHash]
       properties:
         mentorId: { type: string }
+        contentHash: { type: string, description: 老師畫面上那一版內容的雜湊；不符回 409 }
         comment: { type: string, description: 期末成果評估表至少 10 字 }
         image: { type: string, description: 'data:image/png;base64,…（畫布輸出，伺服器轉存物件儲存）' }
         device: { type: string }
@@ -470,6 +529,7 @@ components:
         summary: { type: array, items: { type: object, properties: { label: { type: string }, value: { type: string } } } }
         mentor: { type: object }
         commentRequired: { type: boolean }
+        contentHash: { type: string, description: 這份摘要對應的內容雜湊，簽名時要帶回 }
         expiresAt: { type: string, format: date-time }
     Notice:
       type: object
@@ -488,7 +548,7 @@ components:
       properties:
         title: { type: string }
         body: { type: string, minLength: 10 }
-        cat: { type: string }
+        cat: { type: string, enum: [重要, 提醒, 活動, 說明] }
         pinned: { type: boolean }
         types: { type: array, items: { type: string } }
         studentNos: { type: array, items: { type: string } }
@@ -506,6 +566,24 @@ components:
         source: { type: string }
         batchId: { type: [string, 'null'] }
         status: { type: object, properties: { key: { type: string, enum: [review, rejected, pending, approved, batched, sent, paid] }, label: { type: string } } }
+    ActivityInput:
+      type: object
+      required: [title, unit, facet, start]
+      properties:
+        extRef: { type: string, description: 對方系統的活動編號（單位推送時必填，冪等鍵） }
+        title: { type: string, maxLength: 80 }
+        unit: { type: string, maxLength: 40 }
+        facet: { type: string, enum: [博雅認證, 職涯輔導, 共通職能, 學務處活動, 勵學基金] }
+        level: { type: [string, 'null'], enum: [L0, L1, L2, null] }
+        start: { type: string, format: date-time }
+        end: { type: string, format: date-time, description: 不能早於開始時間 }
+        place: { type: string, maxLength: 60 }
+        quota: { type: [integer, 'null'], minimum: 1 }
+        regDeadline: { type: [string, 'null'], format: date-time }
+        regUrl: { type: string, format: uri, pattern: '^https://' }
+        reward: { type: string, maxLength: 120 }
+        forTypes: { type: [array, 'null'], items: { type: string }, description: 推薦給哪些計畫的學生；null 為全部 }
+        desc: { type: string, maxLength: 400 }
     AccountMasked:
       type: object
       properties:
@@ -531,7 +609,7 @@ components:
         ref: { type: string, description: 對方系統的唯一編號（冪等鍵） }
         facet: { type: string, examples: [職涯輔導, 共通職能, 多元培訓工作坊] }
         title: { type: string }
-        amount: { type: integer, minimum: 1 }
-        date: { type: string, format: date }
+        amount: { type: integer, minimum: 1, maximum: 100000 }
+        date: { type: string, format: date, description: 活動日，不能晚於今天 }
 security:
   - session: []
