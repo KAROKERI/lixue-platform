@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""勵學示範站驗收：兩端 × 四種寬度 × 主要路由，查 Console 錯誤、橫向溢出、點擊目標、小字；再跑一次跨分頁的送出→確認→審核流程。
+"""勵學示範站驗收：兩端 × 五種寬度 × 主要路由，查 Console 錯誤、橫向溢出、點擊目標、小字；再跑一次跨分頁的送出→確認→審核流程。
 用法：先開 server.py（8785），再 python _tests\\audit.py [--shots 截圖資料夾]"""
 import argparse
 import json
@@ -13,7 +13,7 @@ import os
 BASE = os.environ.get("LIXUE_BASE", "http://127.0.0.1:8785").rstrip("/")   # 測公開網址：LIXUE_BASE=https://karokeri.github.io/lixue-platform
 RESOLVE = os.environ.get("LIXUE_RESOLVE", "")   # 選用：Chromium --host-resolver-rules 的值，例如 "MAP example.com 203.0.113.10"
 ROOT = Path(__file__).resolve().parent.parent
-WIDTHS = [(360, 780), (412, 915), (768, 1024), (1280, 800)]
+WIDTHS = [(360, 780), (412, 915), (768, 1024), (1024, 768), (1280, 800)]
 STUDENT = ["#/", "#/plan/p1", "#/plan/p2", "#/item/p1-log", "#/item/p2-log1112", "#/item/p3-eval", "#/item/p3-proof",
            "#/item/p4-post", "#/item/p2-app", "#/item/p1-app", "#/all", "#/apply", "#/notices", "#/notice/n7", "#/help", "#/money", "#/activities", "#/activity/a2"]
 OFFICE = ["#/", "#/students", "#/student/s01", "#/review/p1-app", "#/review/p3-proof", "#/review/p2-log1112", "#/report", "#/notices", "#/deadlines", "#/payouts", "#/activities"]

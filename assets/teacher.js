@@ -935,6 +935,7 @@
     if (idx >= 0) {
       var off = ' style="opacity:.35;cursor:not-allowed" disabled';
       return '<div class="pager"><span class="muted num" style="margin-right:4px">第 ' + (idx + 1) + '／' + q.length + ' 份</span>' +
+        (mqWide.matches ? '<span class="key-hint faint">鍵盤 <kbd>J</kbd> 下一份　<kbd>K</kbd> 上一份</span>' : '') +
         '<button type="button" class="iconbtn" data-act="prev" aria-label="上一份"' + (idx === 0 ? off : '') + '>' + ICON.left + '</button>' +
         '<button type="button" class="iconbtn" data-act="next" aria-label="下一份"' + (idx === q.length - 1 ? off : '') + '>' + ICON.right + '</button></div>';
     }
@@ -1181,13 +1182,15 @@
 
     var sisPayoutNote = '出納清冊所需的身分證字號與完整帳號，正式版由後端產生清冊時向東海學生資訊網即時查詢，不在本平台留存；示範版只匯出帳戶末四碼。';
     var h = '<h1>勵學金撥款</h1><p class="muted" style="margin-top:4px">流程：各單位匯入的認列先由辦公室確認 → 核定金額 → 勾選建立撥款批次（可分批，也可學期末一次）→ 最後確認後整批送交出納組 → 登錄入帳日期。撥款帳戶與身分證字號由東海學生資訊網帶入（畫面只顯示帳戶末四碼，資料有誤請學生至學生資訊網更正）。</p>';
+    /* 依處理順序排，點一下跳到那一段 */
+    var reviewSum = toReview.reduce(function (s, a) { return s + (a.amount || 0); }, 0);
     h += '<div class="stats" style="margin-top:16px">' +
-      '<div class="card"><div class="stat num">' + toReview.length + '<small>筆</small></div><div class="muted">單位匯入待確認</div><div class="faint num">' + esc(LX.money(toReview.reduce(function (s, a) { return s + (a.amount || 0); }, 0))) + '</div></div>' +
-      '<div class="card"><div class="stat num">' + ready.length + '<small>筆</small></div><div class="muted">待排入批次</div><div class="faint num">' + esc(LX.money(readySum)) + '</div></div>' +
-      '<div class="card"><div class="stat num">' + pendAmt.length + '<small>筆</small></div><div class="muted">金額待核定</div><div class="faint">博雅、共通職能</div></div>' +
-      '<div class="card"><div class="stat num">' + sentList.length + '<small>筆</small></div><div class="muted">撥款作業中</div><div class="faint num">' + esc(LX.money(sentSum)) +
-      (draftBatches ? '（另有草稿 ' + draftBatches + ' 批' + (draftList.length ? ' ' + draftList.length + ' 筆・' + esc(LX.money(draftSum)) : '・空白') + '）' : '') + '</div></div>' +
-      '<div class="card"><div class="stat num">' + paidList.length + '<small>筆</small></div><div class="muted">本學期已入帳</div><div class="faint num">' + esc(LX.money(paidSum)) + '</div></div></div>';
+      statCard('sec-review', toReview.length, '單位匯入待確認', LX.money(reviewSum)) +
+      statCard('sec-amount', pendAmt.length, '金額待核定', '博雅、共通職能') +
+      statCard('sec-ready', ready.length, '待排入批次', LX.money(readySum)) +
+      statCard('sec-batches', sentList.length, '撥款作業中', LX.money(sentSum) +
+        (draftBatches ? '（另有草稿 ' + draftBatches + ' 批' + (draftList.length ? ' ' + draftList.length + ' 筆・' + LX.money(draftSum) : '・空白') + '）' : '')) +
+      statCard('sec-batches', paidList.length, '本學期已入帳', LX.money(paidSum)) + '</div>';
 
     // 0. 各單位匯入待確認：辦公室確認後才能排入撥款批次
     var revAllChecked = toReview.length > 0 && toReview.every(function (a) { return !!ui.revSel[a.id]; });
@@ -1215,7 +1218,7 @@
             '<button type="button" class="btn small" style="margin-top:6px" data-act="revReopen" data-id="' + esc(a.id) + '">恢復待確認</button></li>';
         }).join('') + '</ul></details>'
       : '';
-    h += '<section class="section" id="sec-review"><div class="section-head"><h2>各單位匯入待確認</h2><span class="faint num">' + toReview.length + ' 筆</span></div>' +
+    h += '<section class="section" id="sec-review" style="scroll-margin-top:120px"><div class="section-head"><h2>各單位匯入待確認</h2><span class="faint num">' + toReview.length + ' 筆</span></div>' +
       '<p class="faint wrap" style="margin:-4px 0 10px">職涯輔導、學務處活動等由各單位自辦、自行審核後匯入；辦公室確認學生與金額無誤後按「通過」，才會進入待排入批次。</p>' +
       (toReview.length
         ? table([revHead, '學生', '匯入單位', '項目', '金額', ''], revRows) +
@@ -1235,7 +1238,7 @@
         '<input class="input num" type="number" min="0" max="100000" step="1" inputmode="numeric" id="amt-' + esc(a.id) + '" data-draft="amt:' + esc(a.id) + '" placeholder="0–100000" aria-label="' + esc(s.name + ' ' + a.title) + ' 核定金額" style="width:132px;min-height:38px;padding:6px 10px" value="' + esc(dv('amt:' + a.id)) + '">' +
         '<button type="button" class="btn small primary" data-act="setAmt" data-id="' + esc(a.id) + '">核定</button></div></td></tr>';
     }).join('');
-    h += '<section class="section"><div class="section-head"><h2>金額待核定</h2><span class="faint num">' + pendAmt.length + ' 筆</span></div>' +
+    h += '<section class="section" id="sec-amount" style="scroll-margin-top:120px"><div class="section-head"><h2>金額待核定</h2><span class="faint num">' + pendAmt.length + ' 筆</span></div>' +
       (pendAmt.length
         ? table(['學生', '面向', '項目', '通過日期', '核定金額（NT$）'], pendRows)
         : '<div class="card"><div class="empty">目前沒有待核定金額的勵學金</div></div>') + '</section>';
@@ -1254,7 +1257,7 @@
         '<td class="nowrap">' + (a.source === '本平台審核' ? badge('neutral', a.source) : badge('info', a.source) + '<div><button type="button" class="btn small" style="margin-top:4px" data-act="revReopen" data-id="' + esc(a.id) + '">退回待確認</button></div>') + '</td></tr>';
     }).join('');
     var curMonth = dv('payMonth', '2026-12');
-    h += '<section class="section"><div class="section-head"><h2>待排入批次</h2><span class="faint num">' + ready.length + ' 筆・合計 ' + esc(LX.money(readySum)) + '</span></div>' +
+    h += '<section class="section" id="sec-ready" style="scroll-margin-top:120px"><div class="section-head"><h2>待排入批次</h2><span class="faint num">' + ready.length + ' 筆・合計 ' + esc(LX.money(readySum)) + '</span></div>' +
       (ready.length
         ? table([chkHead, '學生', '面向', '項目', '核定日期', '金額', '來源'], readyRows)
         : '<div class="card"><div class="empty">目前沒有待排入批次的勵學金</div></div>') +
@@ -1314,7 +1317,7 @@
         '<p class="faint wrap" style="margin-top:10px">' + esc(sisPayoutNote) + '</p>' +
         '</div>';
     }).join('');
-    h += '<section class="section"><div class="section-head"><h2>撥款批次</h2><span class="faint num">共 ' + bList.length + ' 批</span></div>' +
+    h += '<section class="section" id="sec-batches" style="scroll-margin-top:120px"><div class="section-head"><h2>撥款批次</h2><span class="faint num">共 ' + bList.length + ' 批</span></div>' +
       '<p class="faint wrap" style="margin:-4px 0 10px">' + esc(sisPayoutNote) + '</p>' +
       (bList.length ? '<div class="stack">' + batchCards + '</div>' : '<div class="card"><div class="empty">目前尚無撥款批次</div></div>') + '</section>';
 

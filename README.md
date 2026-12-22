@@ -18,11 +18,17 @@
 | :--: | :--: | :--: |
 | <img src="docs/screenshots/login_1280_light.png" width="420"> | <img src="docs/screenshots/student_home_360_light.png" width="220"> | <img src="docs/screenshots/student_home_360_dark.png" width="220"> |
 
+| 學生首頁（電腦） | 項目頁（電腦） |
+| :--: | :--: |
+| <img src="docs/screenshots/student_home_1280_light.png" width="420"> | <img src="docs/screenshots/student_item_1280_light.png" width="420"> |
+
 | 項目頁 | 活動推薦 | 辦公室後台 |
 | :--: | :--: | :--: |
 | <img src="docs/screenshots/student_item_360_light.png" width="220"> | <img src="docs/screenshots/student_activities_360_light.png" width="220"> | <img src="docs/screenshots/teacher_home_1280_light.png" width="420"> |
 
-支援白天與夜間模式（可手動切換，預設跟隨系統），以手機為主設計，360px 寬度下不會橫向捲動。
+支援白天與夜間模式（可手動切換，預設跟隨系統），360px 寬度下不會橫向捲動。
+
+學生端依螢幕寬度用兩套排版：手機與直立平板是單欄，送出按鈕固定在畫面下方；1024px 以上改用左側選單直接切換計畫與項目，清單改成表格，項目頁右欄固定顯示缺漏與送出，公告左右對照，並支援 Ctrl＋S 儲存草稿。
 
 ## 哪些可以操作、哪些還是構想
 
@@ -71,8 +77,8 @@
 
 ## 品質與測試
 
-- `_tests/audit.py`（Playwright）：學生端、簽名頁、後台 × 四種寬度（360、412、768、1280；深色跑 412 與 1280），檢查橫向溢出、點擊目標至少 36px、字級至少 12px、Console 錯誤、禁用字眼；另有跨分頁 E2E，包括學生重送 → 承辦通過 → 學生端同步，以及簽名連結 → 老師手寫簽名 → 送出；認列規則與承辦更正流程的回歸檢查，並以日本時區確認截止日不會差一天。
-- `_tests/regress.py`：曾經出過錯、會影響金額、時數、簽名或學生打的字的情況，例如兩個分頁同時編輯、老師簽名時學生改內容、清冊核對後被改過。
+- `_tests/audit.py`（Playwright）：學生端、簽名頁、後台 × 五種寬度（360、412、768、1024、1280；深色跑 412 與 1280），檢查橫向溢出、點擊目標至少 36px、字級至少 12px、Console 錯誤、禁用字眼；另有跨分頁 E2E，包括學生重送 → 承辦通過 → 學生端同步，以及簽名連結 → 老師手寫簽名 → 送出；認列規則與承辦更正流程的回歸檢查，並以日本時區確認截止日不會差一天。
+- `_tests/regress.py`：曾經出過錯、會影響金額、時數、簽名或學生打的字的情況，例如兩個分頁同時編輯、老師簽名時學生改內容、清冊核對後被改過；也包含電腦版排版的操作與焦點。
 - `_tests/check_docs.py`（需要 `pip install pyyaml`）：API 規格的重複鍵、路徑參數、請求內容、回應與引用檢查；文件寫的操作數與資料表數要和實際一致；資料層的每個寫入函式都要有對應的 API。
 - `_tests/edge_volume.py`：400 位學生、約 2,400 個項目的大量資料效能測試。
 - `_tests/edge_more.py`：瀏覽器儲存空間滿、WebKit（Safari 核心）主要流程、純鍵盤操作。

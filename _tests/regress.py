@@ -321,6 +321,97 @@ def office(br):
     ctx.close()
 
 
+def desktop(br):
+    """電腦版：側欄直接切換、右欄送出、表格整列可點、公告左右對照；縮窄視窗換回手機版時，打到一半的字與游標要留著。"""
+    ctx = fresh(br, w=1440, h=900)
+    pg = page(ctx, "/#/")
+    ok("電腦版：首頁用側欄與表格，沒有底部送出列", pg.locator("#lx-nav").count() == 1 and pg.locator(".item-table").count() == 1 and not pg.locator(".actionbar").count())
+    pg.click("#lx-nav .nav-plan.t4")
+    pg.wait_for_timeout(200)
+    pg.click(".nav-sub a >> nth=1")
+    pg.wait_for_timeout(200)
+    ok("電腦版：側欄可以直接切到計畫裡的項目", pg.evaluate("location.hash") == "#/item/p3-eval" and pg.locator('#lx-nav [aria-current="page"]').count() == 1)
+    pg.evaluate("window.scrollTo(0, 900)")
+    pg.wait_for_timeout(200)
+    b = pg.locator("#lx-submit-btn").bounding_box()
+    ok("電腦版：捲到下面仍看得到送出鈕", b and 0 < b["y"] < 860, str(b))
+    pg.fill('[name="reflection"]', "打到一半的心得")
+    pg.set_viewport_size({"width": 412, "height": 915})
+    pg.wait_for_timeout(300)
+    ok("縮窄成手機版，打到一半的字與焦點都在", pg.input_value('[name="reflection"]') == "打到一半的心得" and pg.evaluate("document.activeElement.name") == "reflection"
+       and pg.locator(".actionbar").count() == 1 and not pg.locator("#lx-nav").count())
+    pg.set_viewport_size({"width": 1440, "height": 900})
+    pg.wait_for_timeout(300)
+    pg.locator('[name="reflection"]').press("End")
+    pg.keyboard.type("，繼續寫")
+    pg.keyboard.press("Control+s")
+    pg.wait_for_timeout(200)
+    ok("電腦版：Ctrl＋S 存草稿", pg.evaluate("LX.item('p3-eval').data.reflection") == "打到一半的心得，繼續寫")
+    pg.click('#lx-nav a[href="#/all"]')
+    pg.wait_for_timeout(200)
+    pg.locator('.item-table tr[data-href="#/item/p1-eval"] td').nth(2).click()
+    pg.wait_for_timeout(200)
+    ok("電腦版：表格整列可點", pg.evaluate("location.hash") == "#/item/p1-eval")
+    pg.click('#lx-nav a[href="#/notices"]')
+    pg.wait_for_timeout(200)
+    n = int(pg.inner_text("#lx-nav .unread-pill"))
+    pg.click('.split-list a[href="#/notice/n7"]')
+    pg.wait_for_timeout(200)
+    left = pg.locator("#lx-nav .unread-pill")
+    ok("電腦版：公告左右對照，未讀數立刻減一", pg.locator(".split-list .list-row").count() > 3 and pg.locator(".split-view article h1").count() == 1 and int(left.inner_text()) == n - 1)
+    # 列表捲到下面再點公告：左邊留在原位
+    pg.set_viewport_size({"width": 1280, "height": 700})
+    pg.evaluate("location.hash='#/notices'")
+    pg.wait_for_timeout(200)
+    pg.evaluate("window.scrollTo(0, 9999)")
+    y = pg.evaluate("window.scrollY")
+    pg.locator(".split-list .list-row").last.click()
+    pg.wait_for_timeout(250)
+    ok("電腦版：點下面的公告，頁面不跳回頂端", y > 50 and abs(pg.evaluate("window.scrollY") - y) < 40, str(y))
+    ok("電腦版：公告分類鈕全部看得到", pg.evaluate("[...document.querySelectorAll('.split-list .chipbtn')].every(e => e.getBoundingClientRect().right <= e.closest('.split-list').getBoundingClientRect().right + 1)"))
+    # 矮視窗：側欄目前項目要看得到
+    pg.set_viewport_size({"width": 1366, "height": 620})
+    pg.evaluate("location.hash='#/plan/p4'")
+    pg.wait_for_timeout(200)
+    pg.locator(".nav-sub a").last.click()
+    pg.wait_for_timeout(250)
+    b = pg.locator('#lx-nav [aria-current="page"]').bounding_box()
+    ok("電腦版：矮視窗換頁後，側欄看得到目前項目", b["y"] > 60 and b["y"] + b["height"] <= 620, str(b))
+    # 焦點在第 5 列的刪除鈕時改變視窗寬度，不能跑到第 1 列
+    pg.set_viewport_size({"width": 1440, "height": 900})
+    pg.evaluate("location.hash='#/item/p3-eval'")
+    pg.wait_for_timeout(200)
+    pg.focus('[data-act="del-row"][data-idx="4"]')
+    for w in (1000, 600, 1440):
+        pg.set_viewport_size({"width": w, "height": 900})
+        pg.wait_for_timeout(250)
+    ok("改變視窗寬度後，刪除鈕的焦點仍在同一列", pg.evaluate("document.activeElement.getAttribute('data-idx')") == "4")
+    pg.keyboard.press("Enter")
+    pg.wait_for_timeout(200)
+    ok("鍵盤刪除後，焦點直接在「復原」", pg.evaluate("document.activeElement.getAttribute('data-act')") == "toast-undo")
+    pg.keyboard.press("Enter")
+    pg.wait_for_timeout(300)
+    # 點缺漏直接到有問題的那一列
+    pg.evaluate("LX.saveDraft('p3-eval', { acts: [1,2,3,4,5,6,7,8].map(i => ({ name: '活動' + i, date: i === 8 ? '2026-12-20' : '2026-11-0' + i, level: 'L1' })) })")
+    pg.reload()
+    pg.wait_for_timeout(250)
+    pg.locator('[data-act="jump-missing"]', has_text="晚於今天").click()
+    pg.wait_for_timeout(300)
+    ok("點「第 8 項日期」跳到第 8 列", pg.evaluate("document.activeElement.id") == "fr-acts-7-date")
+    # 存不進去的警告要一直看得到
+    pg.locator('[name="reflection"]').focus()
+    pg.evaluate(FULL)
+    pg.keyboard.type("空間滿了")
+    pg.wait_for_timeout(1000)
+    b = pg.locator(".side-actions .callout.danger").bounding_box()
+    ok("電腦版：自動儲存失敗的警告留在右欄", b and 0 < b["y"] < 880, str(b))
+    pg.close()
+    pg = page(ctx, "/#/item/p1-app")
+    pg.locator('img[alt="指導老師簽名"]').first.scroll_into_view_if_needed()
+    ok("學生端看得到老師的簽名圖", pg.locator('img[alt="指導老師簽名"]').first.bounding_box()["width"] > 60)
+    ctx.close()
+
+
 def printing(br):
     ctx = fresh(br, w=700, h=1000, color_scheme="dark")   # 直式 A4 扣掉邊界約 700px
     pg = page(ctx, "/teacher/#/report")
@@ -340,7 +431,7 @@ def main():
         for k, (good, note) in page(ctx, "/").evaluate(RULES).items():
             ok(k, good, note)
         ctx.close()
-        for f in [two_tabs, sheets, signing, storage, apply_plan, office, printing]:
+        for f in [two_tabs, sheets, signing, storage, apply_plan, office, desktop, printing]:
             try:
                 f(br)
             except Exception as e:  # 一段壞掉不影響其他段的結果

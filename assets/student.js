@@ -97,6 +97,7 @@
   /* ---------- 響應式斷點 ---------- */
   var mqWide = window.matchMedia('(min-width: 720px)');
   var mqNarrow = window.matchMedia('(max-width: 520px)');
+  var mqDesk = window.matchMedia('(min-width: 1024px)');   // 電腦版：固定側欄、左右分欄、表格清單；以下維持手機操作方式
 
   /* ---------- 狀態變數 ---------- */
   var currentItemId = null;
@@ -408,23 +409,23 @@
   function captureFocusTarget(el) {
     var target = el || document.activeElement;
     if (!target || target === document.body || target === document.documentElement) return null;
-    var selector = null;
+    var selector = null, idx = 0, s = null, e = null;
     if (target.id) {
       selector = '#' + target.id;
     } else if (target.getAttribute) {
-      var act = target.getAttribute('data-act');
-      var entry = target.getAttribute('data-entry');
-      if (act === 'edit-log' && entry) {
-        selector = '[data-act="edit-log"][data-entry="' + entry.replace(/"/g, '') + '"]';
-      } else if (act) {
-        selector = '[data-act="' + act.replace(/"/g, '') + '"]';
-        ['data-filter', 'data-activity-id', 'data-month', 'data-type'].forEach(function (k) {
+      var act = target.getAttribute('data-act'), href = target.getAttribute('href');
+      if (act) selector = '[data-act="' + act.replace(/"/g, '') + '"]';
+      else if (href) selector = (target.closest('#lx-nav') ? '#lx-nav ' : '') + 'a[href="' + href.replace(/["\\]/g, '') + '"]';
+      if (selector) {   // 畫面上可能有好幾顆同名按鈕（每一列都有刪除），少記一個屬性就會還原到別列
+        ['data-entry', 'data-file', 'data-key', 'data-idx', 'data-val', 'data-slot-name', 'data-mkey', 'data-mslot', 'data-mentry', 'data-filter', 'data-activity-id', 'data-month', 'data-type'].forEach(function (k) {
           var v = target.getAttribute(k);
           if (v) selector += '[' + k + '="' + v.replace(/["\\]/g, '') + '"]';
         });
+        try { idx = Math.max(0, Array.prototype.indexOf.call(pageEl.querySelectorAll(selector), target)); } catch (err) { idx = 0; }
       }
     }
-    return { el: target, selector: selector };
+    try { s = target.selectionStart; e = target.selectionEnd; } catch (err2) { /* date、select 沒有游標 */ }
+    return { el: target, selector: selector, idx: idx, s: s, e: e };
   }
   function restoreFocusTarget(info) {
     if (info && info.el && document.contains(info.el) && !info.el.disabled) {
@@ -432,8 +433,11 @@
     }
     if (info && info.selector) {
       try {
-        var found = pageEl.querySelector(info.selector);
-        if (found && !found.disabled && focusElSafely(found)) return;
+        var all = pageEl.querySelectorAll(info.selector), found = all[info.idx || 0] || all[0];
+        if (found && !found.disabled && focusElSafely(found)) {
+          if (info.s != null && found.setSelectionRange) { try { found.setSelectionRange(info.s, info.e); } catch (err) { /* ignore */ } }
+          return;
+        }
       } catch (e) { /* ignore */ }
     }
     var fallback = pageEl.querySelector('h1');
@@ -479,9 +483,25 @@
   }
 
   /* ---------- 提示 toast ---------- */
+  function sameActs(el) { return Array.prototype.slice.call(pageEl.querySelectorAll('[data-act="' + el.getAttribute('data-act') + '"]')); }
+  var toastReturn = null;
+  function focusAfterDelete(act, pos, byKeyboard) {
+    function neighbour() {
+      var all = pageEl.querySelectorAll('[data-act="' + act + '"]');
+      if (all.length) focusElSafely(all[Math.min(pos, all.length - 1)]); else restoreFocusTarget(null);
+    }
+    var undo = byKeyboard && toastEl.querySelector('[data-act="toast-undo"]');
+    if (!undo) { neighbour(); return; }
+    toastReturn = neighbour;
+    focusElSafely(undo);
+    clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, 10000);   // 用鍵盤操作的人需要多一點時間
+  }
   function hideToast() {
     if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
     toastUndoFn = null;
+    var back = toastReturn && toastEl.contains(document.activeElement) ? toastReturn : null;
+    toastReturn = null;
+    if (back) setTimeout(back, 0);
     toastEl.innerHTML = '';
   }
   function showToast(msg, undoFn, duration) {
@@ -650,7 +670,16 @@
     var noticeAria = unread > 0 ? ('公告（' + unread + ' 則未讀）') : '公告';
     var narrow = mqNarrow.matches;
     var rightHtml = '';
-    if (narrow) {
+    if (mqDesk.matches) {   // 主要功能都在側欄，頂列只留帳號相關
+      rightHtml =
+        '<div style="display:flex;align-items:center;gap:8px;flex:none">' +
+          '<span class="demo-chip">示範日期 ' + LX.esc(LX.fmtDate(LX.NOW)) + '</span>' +
+          (window.LXTheme ? LXTheme.buttonHtml() : '') +
+          '<span class="avatar" aria-hidden="true">' + LX.esc(lastChar(stu.name)) + '</span>' +
+          '<span class="wrap" style="font-size:14px;line-height:1.3"><b>' + LX.esc(stu.name) + '</b><span class="faint" style="display:block;font-size:12px">' + LX.esc(stu.dept + ' ' + stu.year + ' 年級') + '</span></span>' +
+          '<button type="button" class="btn ghost small" data-act="logout" style="min-height:44px">登出</button>' +
+        '</div>';
+    } else if (narrow) {
       rightHtml =
         '<div style="display:flex;align-items:center;gap:1px;flex:none">' +
           '<a class="btn ghost small" href="#/activities" data-nav="fresh"' + (onActivities ? ' aria-current="page"' : '') + ' style="' + (onActivities ? activeStyle : '') + 'min-height:44px;padding:0 5px;font-size:13px">活動</a>' +
@@ -697,10 +726,87 @@
     );
   }
 
+  /* ---------- 電腦版側欄：功能、每個計畫，以及目前計畫底下的項目 ---------- */
+  function navLabel(pt) { return pt.name.replace(/^課業輔導\s*[-－–—]\s*/, '').replace(/（.*）$/, ''); }
+  function renderSideNav(stu) {
+    var r = parseRoute(), items = LX.itemsOfStudent(stu.id), unread = LX.unreadCount(stu.id);
+    var openCnt = items.filter(function (it) { return LX.isOpen(it) && LX.editable(it) && !it.def.appPending; }).length;   // 申請還沒通過的後續項目現在不能送，不算
+    var curItem = r.name === 'item' ? LX.item(r.id) : null;
+    var curPlan = r.name === 'plan' ? r.id : (curItem ? curItem.planId : '');
+    function link(href, label, on, extra) {
+      return '<a href="' + href + '" data-nav="fresh"' + (on ? ' aria-current="page"' : '') + '><span>' + LX.esc(label) + '</span>' + (extra || '') + '</a>';
+    }
+    return (
+      link('#/', '首頁', r.name === 'home') +
+      link('#/all', '全部項目', r.name === 'all', openCnt ? '<span class="count num" title="還要處理的項目">' + openCnt + '</span>' : '') +
+      link('#/activities', '活動', r.name === 'activities' || r.name === 'activity') +
+      link('#/money', '勵學金', r.name === 'money') +
+      link('#/notices', '公告', r.name === 'notices' || r.name === 'notice', unread ? '<span class="unread-pill" style="margin-left:auto" title="未讀公告">' + unread + '</span>' : '') +
+      link('#/help', '說明', r.name === 'help') +
+      '<div class="nav-label">我的計畫</div>' +
+      LX.plansOf(stu.id).map(function (p) {
+        var pt = LX.PLAN_TYPES[p.type], its = LX.itemsOfPlan(p.id), on = p.id === curPlan;
+        var ok = its.filter(function (x) { return x.state === 'approved'; }).length;
+        return (
+          '<a class="nav-plan ' + LX.esc(pt.tone) + (on ? ' is-open' : '') + '" href="#/plan/' + LX.esc(p.id) + '" data-nav="fresh"' + (on && !curItem ? ' aria-current="page"' : '') + '>' +
+            '<span class="nav-dot" aria-hidden="true"></span><span>' + LX.esc(navLabel(pt)) + '</span>' +
+            '<span class="count num" title="已通過／全部">' + ok + '／' + its.length + '</span></a>' +
+          (on ? '<div class="nav-sub">' + its.map(function (x) {
+            var ds = LX.displayState(x), shut = !LX.isOpen(x) && (x.state === 'todo' || x.state === 'draft');
+            var label = shut ? '尚未開放' : x.def.appPending && LX.editable(x) ? '申請通過後才能送出' : LX.stateMeta(ds).label;
+            return '<a href="#/item/' + LX.esc(x.id) + '" data-nav="fresh" title="' + LX.esc(label) + '"' + (curItem && curItem.id === x.id ? ' aria-current="page"' : '') + '>' +
+              '<span class="' + (shut ? 'dot' : dotClass(ds)) + '" aria-hidden="true"></span><span>' + LX.esc(x.def.title) + '</span><span class="sr-only">（' + LX.esc(label) + '）</span></a>';
+          }).join('') + '</div>' : '')
+        );
+      }).join('') +
+      '<a class="nav-add" href="#/apply" data-nav="fresh"' + (r.name === 'apply' ? ' aria-current="page"' : '') + '><span>＋ 申請新計畫</span></a>'
+    );
+  }
+  function updateSideNavLive() {
+    var nav = document.getElementById('lx-nav'), stu = currentStudent();
+    if (nav && stu && !nav.contains(document.activeElement)) nav.innerHTML = renderSideNav(stu);
+  }
+  function placeSideNav(top) {   // 重畫後回到原本的捲動位置，並確保目前項目看得到；只捲側欄，不動頁面
+    var nav = document.getElementById('lx-nav'), cur = nav && nav.querySelector('[aria-current="page"]');
+    if (!nav) return;
+    nav.scrollTop = top || 0;
+    if (!cur) return;
+    var n = nav.getBoundingClientRect(), c = cur.getBoundingClientRect(), bottom = Math.min(n.bottom, window.innerHeight);
+    if (c.bottom > bottom - 12) nav.scrollTop += c.bottom - bottom + 48;
+    else if (c.top < n.top) nav.scrollTop -= n.top - c.top + 12;
+  }
+
+  /* 電腦版的項目表格；groups：[{ title, list }]，沒有 title 就不加分組列 */
+  function renderItemTable(groups) {
+    return (
+      '<div class="table-wrap"><table class="table item-table"><thead><tr><th scope="col">計畫</th><th scope="col">項目</th><th scope="col">期限與進度</th><th scope="col">狀態</th><th scope="col"><span class="sr-only">操作</span></th></tr></thead>' +
+      groups.map(function (g) {
+        if (!g.list.length) return '';
+        return '<tbody>' +
+          (g.title ? '<tr class="group"><th scope="rowgroup" colspan="5">' + LX.esc(g.title) + '<span class="faint num">' + g.list.length + ' 項</span></th></tr>' : '') +
+          g.list.map(function (it) {
+            var pt = LX.PLAN_TYPES[it.plan.type], ds = LX.displayState(it), sm = LX.stateMeta(ds), href = '#/item/' + LX.esc(it.id);
+            var shut = !LX.isOpen(it) && (it.state === 'todo' || it.state === 'draft');
+            var past = it.state === 'returned' && isPastDue(it);
+            var parts = planItemMeta(it).split('・'), act = shut ? '先看說明' : it.state === 'returned' ? '去修改' : it.state === 'draft' ? '繼續填寫' : it.state === 'todo' ? '開始填寫' : '查看';
+            return (
+              '<tr class="click" data-href="' + href + '">' +
+                '<td><span class="tag ' + LX.esc(pt.tone) + '">' + LX.esc(pt.short) + '</span></td>' +
+                '<td class="wrap"><b>' + LX.esc(it.def.title) + '</b></td>' +
+                '<td><div>' + LX.esc(parts[0]) + '</div>' + (parts.length > 1 ? '<div class="faint">' + LX.esc(parts.slice(1).join('・')) + '</div>' : '') + '</td>' +
+                '<td><span class="badge ' + LX.esc(shut ? 'neutral' : sm.tone) + '">' + LX.esc(shut ? '尚未開放' : sm.label + (past ? '・已逾期' : '')) + '</span></td>' +
+                '<td class="nowrap" style="text-align:right"><a class="btn small' + (it.state === 'returned' ? ' primary' : '') + '" href="' + href + '" aria-label="' + LX.esc(act + '：' + it.def.title) + '">' + act + '</a></td>' +
+              '</tr>'
+            );
+          }).join('') + '</tbody>';
+      }).join('') +
+      '</table></div>'
+    );
+  }
+
   function renderNotFound(stu) {
     document.title = '找不到這個頁面｜勵學基金';
     return (
-      renderTopbar(stu) +
       '<main class="page">' +
         '<div class="card" style="text-align:center;padding:32px 20px">' +
           '<h1>找不到這個頁面</h1>' +
@@ -793,11 +899,11 @@
     },
     {
       title: '項目頁邊填邊存、點缺漏直接跳',
-      body: '表單會自動儲存草稿；畫面上方會列出還缺哪些項目，點一下就能捲到該欄位。補齊後按底部「送出」即可。'
+      body: '表單會自動儲存草稿；畫面會列出還缺哪些項目，點一下就能捲到該欄位。補齊後按「送出」即可。'
     },
     {
       title: '請指導老師簽名，老師免註冊帳號',
-      body: '需要老師簽名的項目，補齊內容後按底部「請老師簽名」當面手寫，或按「傳簽名連結」把一次性連結傳給老師簽名。'
+      body: '需要老師簽名的項目，補齊內容後按「請老師簽名」當面手寫，或按「傳簽名連結」把一次性連結傳給老師簽名。'
     }
   ];
 
@@ -1010,6 +1116,8 @@
     }).join('');
 
     var allApproved = items.length > 0 && approvedCount === items.length;
+    var desk = mqDesk.matches;
+    if (desk && todoItems.length + returnedItems.length) todoHtml = renderItemTable([{ list: returnedItems.concat(todoItems) }]);
     var heroHtml =
       '<section class="hero-banner">' +
         '<div class="hero-content">' +
@@ -1025,8 +1133,31 @@
         HERO_ART_SVG +
       '</section>';
 
+    if (desk) {   // 左邊是要做的事，右邊是消息；其他入口都在側欄
+      return (
+        '<main class="page">' +
+          heroHtml +
+          renderTourCard(stu) +
+          '<div class="cols">' +
+            '<div class="col-main">' +
+              renderNextStepCard(items) +
+              '<section class="section">' +
+                '<div class="section-head"><h2>還要處理的項目</h2><a class="faint" href="#/all">看全部 ' + items.length + ' 項</a></div>' +
+                todoHtml +
+              '</section>' +
+              '<section class="section">' +
+                '<div class="section-head"><h2>我的計畫</h2><a class="faint" href="#/apply">申請新計畫</a></div>' +
+                '<div class="plan-grid">' + plansHtml + '</div>' +
+              '</section>' +
+            '</div>' +
+            '<aside class="col-side" aria-label="公告與活動">' + noticesHtml + renderHomeActivities(stu) + '</aside>' +
+          '</div>' +
+          '<p class="footer-note">學務處 勵學基金辦公室・本站為示範原型，所有人名與資料皆為虛構</p>' +
+        '</main>'
+      );
+    }
+
     return (
-      renderTopbar(stu) +
       '<main class="page">' +
         heroHtml +
         renderTourCard(stu) +
@@ -1193,15 +1324,7 @@
       );
     }).join('');
 
-    return (
-      renderTopbar(stu) +
-      '<main class="page">' +
-        '<a class="crumb" href="#/" data-nav="back">' + ICONS.back + '<span>返回首頁</span></a>' +
-        '<div style="margin-top:4px"><span class="tag ' + LX.esc(pt.tone) + '">' + LX.esc(pt.short) + '</span></div>' +
-        '<h1 class="wrap" style="margin-top:8px">' + LX.esc(pt.name) + '</h1>' +
-        '<p class="muted wrap" style="margin-top:6px">' + LX.esc(pt.summary) + '</p>' +
-        (detailLines.length ? '<p class="faint wrap" style="margin-top:8px;font-size:14px">' + detailLines.map(LX.esc).join('<br>') + '</p>' : '') +
-        overviewCardHtml +
+    var rulesHtml =
         '<section class="section">' +
           '<div class="card">' +
             '<h2>規定速覽</h2>' +
@@ -1209,10 +1332,21 @@
               pt.rules.map(function (r) { return '<li class="wrap" style="margin-top:4px">' + LX.esc(r) + '</li>'; }).join('') +
             '</ul>' +
           '</div>' +
-        '</section>' +
-        stagesHtml +
+        '</section>';
+    var cancelHtml =
         (LX.planCancellable(plan.id) ? '<section class="section"><button type="button" class="btn danger" data-act="cancel-plan" data-plan="' + LX.esc(plan.id) + '">取消這個申請</button>' +
-          '<p class="faint wrap" style="margin-top:6px">申請表還沒送出過，可以整份取消；已填的內容會一起刪除。</p></section>' : '') +
+          '<p class="faint wrap" style="margin-top:6px">申請表還沒送出過，可以整份取消；已填的內容會一起刪除。</p></section>' : '');
+
+    return (
+      '<main class="page">' +
+        '<a class="crumb" href="#/" data-nav="back">' + ICONS.back + '<span>返回首頁</span></a>' +
+        '<div style="margin-top:4px"><span class="tag ' + LX.esc(pt.tone) + '">' + LX.esc(pt.short) + '</span></div>' +
+        '<h1 class="wrap" style="margin-top:8px">' + LX.esc(pt.name) + '</h1>' +
+        '<p class="muted wrap" style="margin-top:6px">' + LX.esc(pt.summary) + '</p>' +
+        (detailLines.length ? '<p class="faint wrap" style="margin-top:8px;font-size:14px">' + detailLines.map(LX.esc).join('<br>') + '</p>' : '') +
+        (mqDesk.matches
+          ? '<div class="cols"><div class="col-main">' + overviewCardHtml + stagesHtml + cancelHtml + '</div><aside class="col-side" aria-label="規定">' + rulesHtml + '</aside></div>'
+          : overviewCardHtml + rulesHtml + stagesHtml + cancelHtml) +
       '</main>'
     );
   }
@@ -1223,13 +1357,12 @@
     var infos = Object.keys(LX.PLAN_TYPES).map(function (k) { return { type: k, pt: LX.PLAN_TYPES[k], info: LX.applyInfo(stu.id, k) }; });
     var anyOpen = infos.some(function (o) { return o.info.ok; });
     return (
-      renderTopbar(stu) +
       '<main class="page">' +
         '<a class="crumb" href="#/" data-nav="back">' + ICONS.back + '<span>返回首頁</span></a>' +
         '<h1 style="margin-top:4px">申請新計畫</h1>' +
         '<p class="muted wrap" style="margin-top:4px">' + LX.esc(LX.TERM) + '・選一個面向，填好申請表送出；申請通過當天起的學習才會認列。</p>' +
         (anyOpen ? '' : '<div class="callout info wrap" style="margin-top:14px">目前各面向的申請都已截止或你已經參加。下學期開放時會發公告；若辦公室延長收件，這裡會自動開放。</div>') +
-        '<div class="stack" style="margin-top:16px">' +
+        '<div class="stack grid2" style="margin-top:16px">' +
           infos.map(function (o) {
             var btn = o.info.ok
               ? '<button type="button" class="btn primary" data-act="apply-plan" data-type="' + LX.esc(o.type) + '">開始申請</button>'
@@ -1263,9 +1396,12 @@
       { title: '已通過', match: function (ds) { return ds === 'approved'; } }
     ];
 
-    var sectionsHtml = groups.map(function (g) {
-      var list = items.filter(function (it) { return g.match(LX.displayState(it), it); })
+    groups.forEach(function (g) {
+      g.list = items.filter(function (it) { return g.match(LX.displayState(it), it); })
         .sort(function (a, b) { return LX.toDate(a.def.due) - LX.toDate(b.def.due); });
+    });
+    var sectionsHtml = mqDesk.matches && items.length ? '<div style="margin-top:18px">' + renderItemTable(groups) + '</div>' : groups.map(function (g) {
+      var list = g.list;
       if (!list.length) return '';
       return (
         '<section class="section">' +
@@ -1302,7 +1438,6 @@
     }).join('');
 
     return (
-      renderTopbar(stu) +
       '<main class="page">' +
         '<a class="crumb" href="#/" data-nav="back">' + ICONS.back + '<span>返回首頁</span></a>' +
         '<h1 style="margin-top:4px">全部項目</h1>' +
@@ -1397,8 +1532,25 @@
           }).join('') +
         '</ul>';
 
+    if (mqDesk.matches && awards.length) {
+      listHtml =
+        '<div class="table-wrap"><table class="table"><thead><tr><th scope="col">日期</th><th scope="col">面向</th><th scope="col">項目</th><th scope="col" style="text-align:right">金額</th><th scope="col">狀態</th></tr></thead><tbody>' +
+        awards.map(function (a) {
+          var amt = a.amount == null ? '<span style="color:var(--warn);font-weight:600">待承辦核定</span>'
+            : a.status.key === 'rejected' ? '<span style="color:var(--ink-3);text-decoration:line-through">' + LX.esc(LX.money(a.amount)) + '</span>' : '<b>' + LX.esc(LX.money(a.amount)) + '</b>';
+          return '<tr><td class="nowrap">' + LX.esc(a.approvedAt ? LX.fmtDate(a.approvedAt) : '—') + '</td><td><span class="tag ' + LX.esc(awardTone(a) || '') + '">' + LX.esc(a.facet) + '</span></td>' +
+            '<td class="wrap" style="min-width:170px"><b>' + LX.esc(a.title) + '</b><div class="faint">' + LX.esc(a.source || '本平台審核') + '</div>' + (a.rejectReason ? '<div class="faint wrap">原因：' + LX.esc(a.rejectReason) + '</div>' : '') + '</td>' +
+            '<td class="num nowrap" style="text-align:right">' + amt + '</td><td><span class="badge ' + LX.esc(a.status.tone) + '">' + LX.esc(a.status.label) + '</span></td></tr>';
+        }).join('') + '</tbody></table></div>';
+    }
+    var detailHtml =
+      '<section class="section">' +
+        '<div class="section-head"><h2>核定明細</h2><span class="faint">' + awards.length + ' 筆</span></div>' +
+        listHtml +
+        '<p class="faint wrap" style="margin-top:12px">講座、工作坊、職涯輔導等活動由主辦單位辦理並審核，匯入這裡後再由勵學基金辦公室確認，和其他勵學金一起送出納組撥款。</p>' +
+      '</section>';
+
     return (
-      renderTopbar(stu) +
       '<main class="page">' +
         '<a class="crumb" href="#/" data-nav="back">' + ICONS.back + '<span>返回首頁</span></a>' +
         '<h1 style="margin-top:4px">勵學金</h1>' +
@@ -1412,12 +1564,7 @@
           (pendingAmountCount > 0 ? '<p class="faint wrap" style="margin-top:8px">另有 ' + pendingAmountCount + ' 筆金額核定中，核定後會計入待撥款金額。</p>' : '') +
           (reviewCount > 0 ? '<p class="faint wrap" style="margin-top:8px">另有 ' + reviewCount + ' 筆由主辦單位匯入、勵學基金辦公室確認中，確認後會計入待撥款金額。</p>' : '') +
         '</section>' +
-        accountCardHtml +
-        '<section class="section">' +
-          '<div class="section-head"><h2>核定明細</h2><span class="faint">' + awards.length + ' 筆</span></div>' +
-          listHtml +
-          '<p class="faint wrap" style="margin-top:12px">講座、工作坊、職涯輔導等活動由主辦單位辦理並審核，匯入這裡後再由勵學基金辦公室確認，和其他勵學金一起送出納組撥款。</p>' +
-        '</section>' +
+        (mqDesk.matches ? detailHtml + accountCardHtml : accountCardHtml + detailHtml) +
       '</main>'
     );
   }
@@ -1431,8 +1578,9 @@
     return '全體公告';
   }
 
-  function renderNotices(stu) {
-    document.title = '公告｜勵學基金';
+  /* openId、viewHtml：電腦版打開某一則時，列表留在左邊，內文放右邊 */
+  function renderNotices(stu, openId, viewHtml) {
+    if (!openId) document.title = '公告｜勵學基金';
     var all = LX.noticesFor(stu.id);
     var unread = all.filter(function (n) { return !n.read; }).length;
     var filters = ['全部', '未讀', '重要', '提醒', '活動'];
@@ -1440,7 +1588,7 @@
 
     var filtered = all.filter(function (n) {
       if (noticeFilter === '全部') return true;
-      if (noticeFilter === '未讀') return !n.read;
+      if (noticeFilter === '未讀') return !n.read || n.id === openId;
       return n.cat === noticeFilter;
     });
 
@@ -1465,7 +1613,7 @@
             var titleStyle = n.read ? 'font-weight:500' : 'font-weight:600';
             return (
               '<li>' +
-                '<a class="list-row" href="#/notice/' + LX.esc(n.id) + '">' +
+                '<a class="list-row" href="#/notice/' + LX.esc(n.id) + '"' + (n.id === openId ? ' aria-current="true"' : '') + '>' +
                   dotEl +
                   '<div class="main">' +
                     '<div class="row">' +
@@ -1483,18 +1631,19 @@
         '</ul>';
 
     return (
-      renderTopbar(stu) +
       '<main class="page">' +
         '<a class="crumb" href="#/" data-nav="back">' + ICONS.back + '<span>返回首頁</span></a>' +
         '<div class="row" style="justify-content:space-between;margin-top:4px">' +
           '<div>' +
-            '<h1>公告</h1>' +
+            (openId ? '<h2 class="like-h1">公告</h2>' : '<h1>公告</h1>') +
             '<p class="muted" style="margin-top:4px">' + (unread > 0 ? ('尚有 ' + unread + ' 則未讀') : '已全部閱讀') + '</p>' +
           '</div>' +
           '<button type="button" class="btn small" data-act="mark-all-read"' + (unread === 0 ? ' disabled' : '') + '>全部標為已讀</button>' +
         '</div>' +
-        '<div class="chips" style="margin-top:16px">' + chipsHtml + '</div>' +
-        listHtml +
+        (mqDesk.matches
+          ? '<div class="split"><div class="split-list"><div class="chips" style="margin-top:16px">' + chipsHtml + '</div>' + listHtml + '</div>' +
+            '<div class="split-view">' + (viewHtml || '<div class="card empty-view">' + emptyBox('notice', '選一則公告', '從左邊點一則公告，內容會顯示在這裡。') + '</div>') + '</div></div>'
+          : '<div class="chips" style="margin-top:16px">' + chipsHtml + '</div>' + listHtml) +
       '</main>'
     );
   }
@@ -1505,7 +1654,6 @@
     if (!n || LX.noticeAudience(n).indexOf(stu.id) < 0) {
       document.title = '找不到這則公告｜勵學基金';
       return (
-        renderTopbar(stu) +
         '<main class="page">' +
           '<a class="crumb" href="#/notices" data-nav="back">' + ICONS.back + '<span>返回公告列表</span></a>' +
           '<div class="card" style="text-align:center;padding:32px 20px;margin-top:8px">' +
@@ -1549,11 +1697,8 @@
         '</div>'
       : '';
 
-    return (
-      renderTopbar(stu) +
-      '<main class="page">' +
-        '<a class="crumb" href="#/notices" data-nav="back">' + ICONS.back + '<span>返回公告列表</span></a>' +
-        '<article class="card" style="margin-top:8px">' +
+    var articleHtml =
+        '<article class="card" style="margin-top:' + (mqDesk.matches ? '16' : '8') + 'px">' +
           '<div class="row">' +
             '<span class="badge ' + LX.esc(noticeCatTone(n.cat)) + '">' + LX.esc(n.cat) + '</span>' +
             (n.pinned ? '<span class="badge neutral">置頂</span>' : '') +
@@ -1565,7 +1710,12 @@
           '</div>' +
           refBtnHtml +
           actLinkHtml +
-        '</article>' +
+        '</article>';
+    if (mqDesk.matches) return renderNotices(stu, n.id, articleHtml);
+    return (
+      '<main class="page">' +
+        '<a class="crumb" href="#/notices" data-nav="back">' + ICONS.back + '<span>返回公告列表</span></a>' +
+        articleHtml +
       '</main>'
     );
   }
@@ -1773,7 +1923,7 @@
       return (
         '<section class="section">' +
           '<div class="section-head"><h2>' + LX.esc(gk) + '</h2><span class="faint num">' + arr.length + ' 場</span></div>' +
-          '<div class="stack">' + arr.map(renderActivityCard).join('') + '</div>' +
+          '<div class="stack grid2">' + arr.map(renderActivityCard).join('') + '</div>' +
         '</section>'
       );
     }).join('');
@@ -1797,14 +1947,13 @@
           '</summary>' +
           '<div style="padding:12px 16px 16px;border-top:1px solid var(--line)">' +
             (pastList.length
-              ? '<div class="stack">' + pastList.map(renderActivityCard).join('') + '</div>'
+              ? '<div class="stack grid2">' + pastList.map(renderActivityCard).join('') + '</div>'
               : '<div class="faint" style="text-align:center;padding:8px 0">目前沒有已結束的活動</div>') +
           '</div>' +
         '</details>' +
       '</section>';
 
     return (
-      renderTopbar(stu) +
       '<main class="page">' +
         '<a class="crumb" href="#/" data-nav="back">' + ICONS.back + '<span>返回首頁</span></a>' +
         '<div class="row" style="justify-content:space-between;margin-top:4px">' +
@@ -1839,7 +1988,6 @@
     if (!a) {
       document.title = '找不到這場活動｜勵學基金';
       return (
-        renderTopbar(stu) +
         '<main class="page">' +
           '<a class="crumb" href="#/activities" data-nav="back">' + ICONS.back + '<span>返回活動列表</span></a>' +
           '<div class="card" style="text-align:center;padding:32px 20px;margin-top:8px">' +
@@ -1856,8 +2004,8 @@
 
     document.title = a.title + '｜勵學基金';
     var retInfo = activityReturnMap['#/activity/' + a.id];
-    var backHref = (retInfo && retInfo.hash) ? retInfo.hash : '#/activities';
-    var backLabel = (retInfo && retInfo.label) ? retInfo.label : '返回活動列表';
+    var backHref = (retInfo && retInfo.hash && !mqDesk.matches) ? retInfo.hash : '#/activities';
+    var backLabel = (retInfo && retInfo.label && !mqDesk.matches) ? retInfo.label : '返回活動列表';
     var tone = activityFacetTone(a.facet);
     var statusLabel = a.state === 'upcoming' ? '開放報名中'
       : a.state === 'closed' ? '已截止報名'
@@ -1916,29 +2064,20 @@
         '</section>'
       : '';
 
-    return (
-      renderTopbar(stu) +
-      '<main class="page">' +
-        '<a class="crumb" href="' + LX.esc(backHref) + '" data-nav="back">' + ICONS.back + '<span>' + LX.esc(backLabel) + '</span></a>' +
-        '<div class="row" style="margin-top:6px;gap:6px">' +
-          '<span class="tag ' + LX.esc(tone) + '">' + LX.esc(a.facet) + '</span>' +
-          (a.level ? '<span class="badge ok">' + LX.esc(a.level) + '</span>' : '') +
-          '<span class="badge ' + LX.esc(statusTone) + '">' + LX.esc(statusLabel) + '</span>' +
-        '</div>' +
-        '<h1 class="wrap" style="margin-top:10px">' + LX.esc(a.title) + '</h1>' +
-        whyCardHtml +
+    var infoHtml =
         '<section class="section">' +
           '<div class="card">' +
             infoRows.map(function (r, idx) {
               return (
                 '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:10px 0;' + (idx > 0 ? 'border-top:1px solid var(--line);' : '') + '">' +
                   '<span class="faint" style="flex:none;width:78px">' + LX.esc(r[0]) + '</span>' +
-                  '<span class="wrap num" style="flex:1;min-width:0;text-align:right;font-weight:500">' + LX.esc(r[1]) + '</span>' +
+                  '<span class="wrap num" style="flex:1;min-width:0;text-align:' + (mqDesk.matches ? 'left' : 'right') + ';font-weight:500">' + LX.esc(r[1]) + '</span>' +
                 '</div>'
               );
             }).join('') +
           '</div>' +
-        '</section>' +
+        '</section>';
+    var regHtml =
         '<section class="section">' +
           '<div class="card">' +
             regBtnHtml +
@@ -1957,11 +2096,24 @@
               '</button>' +
             '</div>' +
           '</div>' +
-        '</section>' +
-        descHtml +
+        '</section>';
+    var footHtml =
         '<p class="faint wrap" style="margin-top:24px;padding:12px 14px;border-radius:var(--r-sm);background:var(--raised);border:1px solid var(--line)">' +
           '報名與點名由主辦單位辦理；完成後的勵學金由主辦單位核定匯入，可在「<a href="#/money">勵學金</a>」頁查看。' +
-        '</p>' +
+        '</p>';
+
+    return (
+      '<main class="page">' +
+        '<a class="crumb" href="' + LX.esc(backHref) + '" data-nav="back">' + ICONS.back + '<span>' + LX.esc(backLabel) + '</span></a>' +
+        '<div class="row" style="margin-top:6px;gap:6px">' +
+          '<span class="tag ' + LX.esc(tone) + '">' + LX.esc(a.facet) + '</span>' +
+          (a.level ? '<span class="badge ok">' + LX.esc(a.level) + '</span>' : '') +
+          '<span class="badge ' + LX.esc(statusTone) + '">' + LX.esc(statusLabel) + '</span>' +
+        '</div>' +
+        '<h1 class="wrap" style="margin-top:10px">' + LX.esc(a.title) + '</h1>' +
+        (mqDesk.matches
+          ? '<div class="cols work"><div class="col-main">' + whyCardHtml + infoHtml + descHtml + '</div><aside class="col-side sticky" aria-label="報名與收藏">' + regHtml + footHtml + '</aside></div>'
+          : whyCardHtml + infoHtml + regHtml + descHtml + footHtml) +
       '</main>'
     );
   }
@@ -2046,31 +2198,17 @@
       );
     }).join('');
 
-    return (
-      renderTopbar(stu) +
-      '<main class="page">' +
-        '<a class="crumb" href="#/" data-nav="back">' + ICONS.back + '<span>返回首頁</span></a>' +
-        '<h1 style="margin-top:4px">說明</h1>' +
-        '<p class="muted" style="margin-top:4px">常用平台連結、常見問題、聯絡資訊與資料來源</p>' +
-        '<section class="section" style="margin-top:18px">' +
-          '<div class="card">' +
-            '<div class="row" style="justify-content:space-between;gap:12px">' +
-              '<div class="grow">' +
-                '<div style="font-weight:600">新手快速導覽</div>' +
-                '<div class="faint wrap" style="margin-top:2px">三步驟認識首頁下一步卡、項目填寫送出與請老師簽名。</div>' +
-              '</div>' +
-              '<button type="button" class="btn small" data-act="replay-tour">再看一次導覽</button>' +
-            '</div>' +
-          '</div>' +
-        '</section>' +
+    var linkSec =
         '<section class="section">' +
           '<div class="section-head"><h2>常用連結</h2></div>' +
           '<ul class="list">' + resHtml + '</ul>' +
-        '</section>' +
+        '</section>';
+    var faqSec =
         '<section class="section">' +
           '<div class="section-head"><h2>常見問題</h2></div>' +
           '<div class="stack">' + faqHtml + '</div>' +
-        '</section>' +
+        '</section>';
+    var restSec =
         '<section class="section">' +
           '<div class="section-head"><h2>聯絡</h2></div>' +
           '<div class="card">' +
@@ -2087,7 +2225,27 @@
               }).join('') +
             '</ul>' +
           '</div>' +
+        '</section>';
+
+    return (
+      '<main class="page">' +
+        '<a class="crumb" href="#/" data-nav="back">' + ICONS.back + '<span>返回首頁</span></a>' +
+        '<h1 style="margin-top:4px">說明</h1>' +
+        '<p class="muted" style="margin-top:4px">常用平台連結、常見問題、聯絡資訊與資料來源</p>' +
+        '<section class="section" style="margin-top:18px">' +
+          '<div class="card">' +
+            '<div class="row" style="justify-content:space-between;gap:12px">' +
+              '<div class="grow">' +
+                '<div style="font-weight:600">新手快速導覽</div>' +
+                '<div class="faint wrap" style="margin-top:2px">三步驟認識首頁下一步卡、項目填寫送出與請老師簽名。</div>' +
+              '</div>' +
+              '<button type="button" class="btn small" data-act="replay-tour">再看一次導覽</button>' +
+            '</div>' +
+          '</div>' +
         '</section>' +
+        (mqDesk.matches
+          ? '<div class="cols"><div class="col-main">' + faqSec + '</div><aside class="col-side" aria-label="連結與聯絡">' + linkSec + restSec + '</aside></div>'
+          : linkSec + faqSec + restSec) +
       '</main>'
     );
   }
@@ -2315,6 +2473,16 @@
             if (!rows.length) {
               return '<div class="field"><span class="label">' + LX.esc(f.label) + '</span><div class="readonly-value">（未填寫）</div></div>';
             }
+            if (isActs && mqDesk.matches) {
+              return '<div class="field"><span class="label">' + LX.esc(f.label) + '</span><div class="table-wrap" style="margin-top:6px"><table class="table"><thead><tr><th scope="col">#</th>' +
+                f.cols.map(function (c) { return '<th scope="col">' + LX.esc(c.label) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+                rows.map(function (r, idx) {
+                  return '<tr><td class="num">' + (idx + 1) + '</td>' + f.cols.map(function (c) {
+                    var v = (r && r[c.key]) || '';
+                    return '<td class="' + (c.key === 'name' ? 'wrap' : 'nowrap') + '">' + LX.esc(v && c.key === 'date' ? LX.fmtDate(v) : (v || '（未填寫）')) + '</td>';
+                  }).join('') + '</tr>';
+                }).join('') + '</tbody></table></div></div>';
+            }
             return (
               '<div class="field">' +
                 '<span class="label">' + LX.esc(f.label) + '</span>' +
@@ -2346,6 +2514,15 @@
               '<div data-rows-list="' + LX.esc(f.key) + '">' +
                 rows.map(function (r, idx) {
                   var colsHtml = '';
+                  if (isActs && mqDesk.matches) {   // 電腦版一堂一列，像填試算表；欄名只在第一列顯示
+                    return (
+                      '<div class="rowgroup rowline" data-row-idx="' + idx + '">' +
+                        '<span class="faint num rl-no">' + (idx + 1) + '</span>' +
+                        f.cols.slice(0, 3).map(function (c) { return renderRowCellInput(f.key, idx, c, r && r[c.key], todayIso); }).join('') +
+                        '<button type="button" class="iconbtn" data-act="del-row" data-key="' + LX.esc(f.key) + '" data-idx="' + idx + '" aria-label="刪除第 ' + (idx + 1) + ' ' + unitWord + '">' + ICONS.trash + '</button>' +
+                      '</div>'
+                    );
+                  }
                   if (isActs) {
                     var cName = f.cols[0];
                     var cDate = f.cols[1];
@@ -2550,7 +2727,9 @@
     if (noteEl) {
       var total = (item.log || []).length;
       var shown = getFilteredLogEntries(item, st).length;
-      noteEl.textContent = shown === total ? ('共 ' + total + ' 筆') : ('顯示 ' + shown + '／' + total + ' 筆');
+      noteEl.textContent = shown === total ? (mqDesk.matches ? '' : '共 ' + total + ' 筆') : ('顯示 ' + shown + '／' + total + ' 筆');
+      var allChip = pageEl.querySelector('[data-act="log-filter-all"]');
+      if (allChip) allChip.setAttribute('aria-pressed', !logViewState.onlyFlagged && !logViewState.month && !logViewState.query ? 'true' : 'false');
     }
   }
 
@@ -2616,12 +2795,30 @@
           '<label class="sr-only" for="lx-log-search">搜尋學習紀錄</label>' +
           '<input class="input" id="lx-log-search" type="search" placeholder="搜尋日期或內容關鍵字" value="' + LX.esc(logViewState.query) + '">' +
           '<div class="chips" style="margin-top:8px">' +
-            '<button type="button" class="chipbtn" data-act="log-filter-all" aria-pressed="' + (!logViewState.onlyFlagged && !logViewState.month ? 'true' : 'false') + '">全部（' + totalCount + '）</button>' +
+            '<button type="button" class="chipbtn" data-act="log-filter-all" aria-pressed="' + (!logViewState.onlyFlagged && !logViewState.month && !logViewState.query ? 'true' : 'false') + '">全部（' + totalCount + '）</button>' +
             (flaggedCount > 0
               ? '<button type="button" class="chipbtn" data-act="log-filter-flag" aria-pressed="' + (logViewState.onlyFlagged ? 'true' : 'false') + '">需修正（' + flaggedCount + '）</button>'
               : '') +
             monthChips +
           '</div>' +
+        '</div>';
+    }
+
+    var addLogTop = canEdit && mqDesk.matches ? '<button type="button" class="btn primary" data-act="add-log">＋ 新增紀錄</button>' : '';
+    if (mqDesk.matches) {
+      toolbarHtml =
+        '<div class="log-tools">' +
+          (showTools
+            ? '<label class="sr-only" for="lx-log-search">搜尋學習紀錄</label><input class="input" id="lx-log-search" type="search" placeholder="搜尋日期或內容" value="' + LX.esc(logViewState.query) + '">' +
+              '<div class="row" style="gap:6px">' +
+                '<button type="button" class="chipbtn" data-act="log-filter-all" aria-pressed="' + (!logViewState.onlyFlagged && !logViewState.month && !logViewState.query ? 'true' : 'false') + '">全部（' + totalCount + '）</button>' +
+                (flaggedCount > 0 ? '<button type="button" class="chipbtn" data-act="log-filter-flag" aria-pressed="' + (logViewState.onlyFlagged ? 'true' : 'false') + '">需修正（' + flaggedCount + '）</button>' : '') +
+                monthChips +
+              '</div>' +
+              '<button type="button" class="btn ghost small" data-act="log-sort">' + (logViewState.desc ? '由新到舊' : '由舊到新') + '</button>' +
+              '<span class="faint num" id="lx-log-count-note">' + (shownCount === totalCount ? '' : LX.esc(countText)) + '</span>'
+            : '<h2 style="font-size:17px">學習紀錄</h2>') +
+          '<span style="margin-left:auto">' + addLogTop + '</span>' +
         '</div>';
     }
 
@@ -2646,7 +2843,7 @@
       '</div>' +
       toolbarHtml +
       '<div id="lx-log-list-wrap">' + renderLogEntriesHtml(item, st, canEdit) + '</div>' +
-      (canEdit ? '<button type="button" class="btn block" style="margin-top:12px" data-act="add-log">新增一筆學習紀錄</button>' : '')
+      (canEdit && !mqDesk.matches ? '<button type="button" class="btn block" style="margin-top:12px" data-act="add-log">新增一筆學習紀錄</button>' : '')
     );
   }
 
@@ -2699,7 +2896,7 @@
       '<div style="' + opacityStyle + '">' +
         (isStale ? '<div class="faint" style="margin-bottom:6px">舊簽名（內容修改後已失效）</div>' : '') +
         '<div style="background:#ffffff;border:1px solid var(--line);border-radius:var(--r-sm);padding:8px 12px;display:inline-flex;align-items:center;justify-content:center;max-width:100%">' +
-          '<img src="' + LX.esc(sign.img) + '" alt="指導老師簽名" style="max-height:80px;max-width:100%;display:block">' +
+          '<img src="' + LX.esc(sign.img) + '" alt="指導老師簽名" style="height:80px;max-width:100%;object-fit:contain;display:block">' +
         '</div>' +
         '<div style="margin-top:10px">' +
           '<div style="font-weight:600" class="wrap">' + LX.esc(sign.name) + ' 老師</div>' +
@@ -3062,7 +3259,8 @@
 
   function renderMissingButtons(list) {
     return list.map(function (m) {
-      var entryAttr = m.entryIds && m.entryIds.length ? (' data-mentry="' + LX.esc(m.entryIds[0]) + '"') : '';
+      var entry = m.badRows ? String(m.badRows[0]) : (m.entryIds && m.entryIds[0]);
+      var entryAttr = entry != null && entry !== '' ? (' data-mentry="' + LX.esc(entry) + '"') : '';
       return (
         '<button type="button" class="list-row" data-act="jump-missing"' +
           ' data-mkind="' + LX.esc(m.kind) + '"' +
@@ -3093,6 +3291,10 @@
         formEl.querySelector('[data-multi="' + key + '"] .chipbtn');
     }
     if (kind === 'rows' && formEl && key) {
+      if (entryId) {
+        var badRow = formEl.querySelectorAll('[data-rows-list="' + key + '"] .rowgroup')[Number(entryId)];
+        if (badRow) return badRow.querySelector('[data-row-col="date"]');
+      }
       var ctrls = formEl.querySelectorAll('[data-rows-list="' + key + '"] [data-row-col]');
       for (var i = 0; i < ctrls.length; i++) {
         if (!String(ctrls[i].value || '').trim()) return ctrls[i];
@@ -3139,11 +3341,17 @@
     return list.map(function (m) { return m.kind + ':' + (m.key || '') + ':' + (m.slot || '') + ':' + m.msg; }).join('|');
   }
 
+  function tierShortText(item) {   // 學習紀錄還沒到請領門檻：能送出，但要先講清楚
+    if (!item || item.def.kind !== 'log') return '';
+    return LX.logStats(item.plan.type, item.log, item.def, item.plan.role).issues.filter(function (s) { return /才可申領/.test(s); })[0] || '';
+  }
   function renderMissingCardInner(item, canEdit) {
     if (!canEdit || !LX.isOpen(item)) return '';
     var list = getMissingDetail(item, null);
     if (!list.length) {
-      return '<div class="callout ok wrap" style="margin-top:14px;padding:10px 14px;font-size:14px">所有必填項目都已完成，可以按下方「' + LX.esc(item.state === 'returned' ? '重新送出' : '送出') + '」。</div>';
+      var short = tierShortText(item);
+      if (short) return '<div class="callout warn wrap" style="margin-top:14px;padding:10px 14px;font-size:14px">內容齊全，可以送出，但' + LX.esc(short) + '。還有時間的話可以先補時數。</div>';
+      return '<div class="callout ok wrap" style="margin-top:14px;padding:10px 14px;font-size:14px">所有必填項目都已完成，可以按' + (mqDesk.matches ? '上面的' : '下方') + '「' + LX.esc(item.state === 'returned' ? '重新送出' : '送出') + '」。</div>';
     }
     return (
       '<div class="callout warn" style="margin-top:14px;padding:12px 14px">' +
@@ -3172,7 +3380,7 @@
     if (target) scrollAndFocus(target);
   }
 
-  function renderActionbar(item) {
+  function renderActionbar(item, autoSaveHtml) {   // autoSaveHtml：電腦版把自動儲存狀態放在按鈕下面，捲到哪都看得到
     var open = LX.isOpen(item);
     var miss = LX.missing(item);
     var ss = item.def.sup ? LX.signStatus(item) : 'na';
@@ -3195,6 +3403,17 @@
           LX.esc(signBtnLabel) +
         '</button>'
       : '';
+    if (mqDesk.matches) {   // 電腦版放在右欄最上面，捲動時一直看得到
+      return (
+        '<div class="card side-actions">' +
+          '<div class="hint wrap" id="lx-action-hint">' + LX.esc(hintText) + '</div>' +
+          signBtnHtml.replace('class="btn"', 'class="btn block"') +
+          '<button type="button" class="btn primary block" id="lx-submit-btn" data-act="open-submit"' + (!open ? ' disabled' : '') + ' title="' + LX.esc(!open ? hintText : miss.join('；')) + '">' + LX.esc(submitLabel) + '</button>' +
+          (item.def.kind === 'form' ? '<button type="button" class="btn ghost block" data-act="save-draft" title="快捷鍵 Ctrl＋S">儲存草稿</button>' : '') +
+          (autoSaveHtml || '') +
+        '</div>'
+      );
+    }
     return (
       '<div class="actionbar">' +
         '<div class="inner" style="' + innerStyle + '">' +
@@ -3250,7 +3469,9 @@
     var autoSaveHtml = (canEdit && item.def.kind === 'form')
       ? '<div id="lx-autosave-wrap" style="margin-top:6px">' + renderAutoSaveStatusHtml(item, lastSaveFailed && lastSaveFailedItemId === item.id) + '</div>'
       : '';
+    var desk = mqDesk.matches;
     var retInfo = itemReturnMap['#/item/' + item.id];
+    if (mqDesk.matches) retInfo = null;   // 電腦版的側欄能直接回任何一頁，這裡固定指向所屬計畫
     var backHref = (retInfo && (retInfo.hash === '#/' || retInfo.hash === '#/all')) ? retInfo.hash : ('#/plan/' + item.planId);
     var backLabel = (retInfo && retInfo.hash === '#/')
       ? '返回首頁'
@@ -3261,8 +3482,7 @@
     var liberalProgHtml = item.plan.type === 'liberal' ? renderLiberalProgressCard(stu, true) : '';
 
     return (
-      renderTopbar(stu) +
-      '<main class="page"' + (canEdit ? ' style="padding-bottom:160px"' : '') + '>' +
+      '<main class="page"' + (canEdit && !mqDesk.matches ? ' style="padding-bottom:160px"' : '') + '>' +
         '<a class="crumb" href="' + LX.esc(backHref) + '" data-nav="back">' + ICONS.back + '<span>' + LX.esc(backLabel) + '</span></a>' +
         '<div style="margin-top:4px"><span class="tag ' + LX.esc(pt.tone) + '">' + LX.esc(pt.short) + '</span></div>' +
         '<h1 class="wrap" style="margin-top:8px">' + LX.esc(item.def.title) + '</h1>' +
@@ -3273,15 +3493,14 @@
           '<span class="faint wrap">' + LX.esc(dueSummary) + '</span>' +
           extHtml +
         '</div>' +
-        autoSaveHtml +
+        (desk ? '' : autoSaveHtml) +
         '<div id="lx-status-callout">' + renderStatusCallout(item) + '</div>' +
-        liberalProgHtml +
-        missingCardHtml +
-        bodyHtml +
-        signHtml +
-        renderTimeline(item) +
+        (mqDesk.matches
+          ? '<div class="cols work"><div class="col-main">' + liberalProgHtml + bodyHtml + signHtml + (canEdit ? renderTimeline(item) : '') + '</div>' +
+            '<aside class="col-side' + (canEdit ? ' sticky' : '') + '" aria-label="' + (canEdit ? '送出與缺漏' : '往來紀錄') + '">' + (canEdit ? renderActionbar(item, autoSaveHtml) + missingCardHtml : renderTimeline(item)) + '</aside></div>'
+          : liberalProgHtml + missingCardHtml + bodyHtml + signHtml + renderTimeline(item)) +
       '</main>' +
-      (canEdit ? renderActionbar(item) : '')
+      (canEdit && !mqDesk.matches ? renderActionbar(item) : '')
     );
   }
 
@@ -3431,6 +3650,10 @@
     var calloutWrap = document.getElementById('lx-status-callout');
     if (calloutWrap) {
       calloutWrap.innerHTML = renderStatusCallout(item);
+    }
+    updateSideNavLive();
+    if (mqDesk.matches && !LX.editable(item)) {   // 別的分頁已經送出：右欄的送出與缺漏不再適用
+      Array.prototype.forEach.call(pageEl.querySelectorAll('.side-actions, #lx-missing-card'), function (el) { el.style.display = 'none'; });
     }
     lastRenderedState = item.state;
   }
@@ -4103,7 +4326,9 @@
     }
     rows.push(['指導老師簽名', signText]);
 
+    var short = tierShortText(item);
     return (
+      (short ? '<div class="callout warn wrap" style="margin-top:12px">' + LX.esc(short) + '。</div>' : '') +
       '<div class="rowgroup" style="margin-top:12px">' +
         '<div class="faint" style="font-weight:600;margin-bottom:6px">本次送出摘要</div>' +
         rows.map(function (r, idx) {
@@ -4149,7 +4374,9 @@
   /* ---------- 主渲染 ---------- */
   function render() {
     var stu = currentStudent();
+    var oldNav = document.getElementById('lx-nav'), navTop = oldNav ? oldNav.scrollTop : 0;
     dirty = {};
+    pendingSyncRender = false;   // 整頁重畫就是最新內容，先前延後的重畫不必再做
     if (!stu) {
       currentItemId = null;
       lastRenderedState = null;
@@ -4157,7 +4384,7 @@
       pageEl.innerHTML = renderLogin();
       return;
     }
-    var r = parseRoute();
+    var r = parseRoute(), html = '';
     var prevItem = currentItemId;
     currentItemId = r.name === 'item' ? r.id : null;
     if (currentItemId !== prevItem) {
@@ -4166,22 +4393,28 @@
       lastSaveFailed = false;
       lastSaveFailedItemId = null;
     }
-    if (r.name === 'home') { lastRenderedState = null; lastRenderedSignStatus = null; pageEl.innerHTML = renderHome(stu); }
-    else if (r.name === 'plan') { lastRenderedState = null; lastRenderedSignStatus = null; pageEl.innerHTML = renderPlan(stu, r.id); }
-    else if (r.name === 'apply') { lastRenderedState = null; lastRenderedSignStatus = null; pageEl.innerHTML = renderApply(stu); }
-    else if (r.name === 'all') { lastRenderedState = null; lastRenderedSignStatus = null; pageEl.innerHTML = renderAll(stu); }
+    if (r.name === 'home') { lastRenderedState = null; lastRenderedSignStatus = null; html = renderHome(stu); }
+    else if (r.name === 'plan') { lastRenderedState = null; lastRenderedSignStatus = null; html = renderPlan(stu, r.id); }
+    else if (r.name === 'apply') { lastRenderedState = null; lastRenderedSignStatus = null; html = renderApply(stu); }
+    else if (r.name === 'all') { lastRenderedState = null; lastRenderedSignStatus = null; html = renderAll(stu); }
     else if (r.name === 'activities') {
       lastRenderedState = null; lastRenderedSignStatus = null;
       if (r.filter) activityFilter = r.filter;
-      pageEl.innerHTML = renderActivities(stu);
+      html = renderActivities(stu);
     }
-    else if (r.name === 'activity') { lastRenderedState = null; lastRenderedSignStatus = null; pageEl.innerHTML = renderActivityDetail(stu, r.id); }
-    else if (r.name === 'money') { lastRenderedState = null; lastRenderedSignStatus = null; pageEl.innerHTML = renderMoney(stu); }
-    else if (r.name === 'notices') { lastRenderedState = null; lastRenderedSignStatus = null; pageEl.innerHTML = renderNotices(stu); }
-    else if (r.name === 'notice') { lastRenderedState = null; lastRenderedSignStatus = null; pageEl.innerHTML = renderNoticeDetail(stu, r.id); }
-    else if (r.name === 'help') { lastRenderedState = null; lastRenderedSignStatus = null; pageEl.innerHTML = renderHelp(stu); }
-    else if (r.name === 'item') pageEl.innerHTML = renderItem(stu, r.id);
-    else { lastRenderedState = null; lastRenderedSignStatus = null; pageEl.innerHTML = renderNotFound(stu); }
+    else if (r.name === 'activity') { lastRenderedState = null; lastRenderedSignStatus = null; html = renderActivityDetail(stu, r.id); }
+    else if (r.name === 'money') { lastRenderedState = null; lastRenderedSignStatus = null; html = renderMoney(stu); }
+    else if (r.name === 'notices') { lastRenderedState = null; lastRenderedSignStatus = null; html = renderNotices(stu); }
+    else if (r.name === 'notice') { lastRenderedState = null; lastRenderedSignStatus = null; html = renderNoticeDetail(stu, r.id); }
+    else if (r.name === 'help') { lastRenderedState = null; lastRenderedSignStatus = null; html = renderHelp(stu); }
+    else if (r.name === 'item') html = renderItem(stu, r.id);
+    else { lastRenderedState = null; lastRenderedSignStatus = null; html = renderNotFound(stu); }
+    /* 內容先產生，頂列與側欄後產生：打開公告會標為已讀，未讀數要用更新後的 */
+    var top = renderTopbar(stu);
+    pageEl.innerHTML = mqDesk.matches
+      ? top + '<div class="shell stu"><nav class="sidenav" id="lx-nav" aria-label="主選單">' + renderSideNav(stu) + '</nav><div class="shell-main">' + html + '</div></div>'
+      : top + html;
+    placeSideNav(navTop);
   }
 
   /* 重畫後焦點放回同一個控制項；在表單欄位裡的話，連游標位置一起還原 */
@@ -4196,6 +4429,7 @@
       }
       try { s = a.selectionStart; e = a.selectionEnd; } catch (err) { /* date、select 沒有游標 */ }
     }
+    var typingEl = isTyping();
     renderPreservingComment();
     if (field) {
       var el = null;
@@ -4206,8 +4440,14 @@
       }
       if (el && focusElSafely(el)) { try { if (s != null) el.setSelectionRange(s, e); } catch (err2) { /* ignore */ } }
     } else if (info) restoreFocusTarget(info);
+    if (typingEl && isTyping()) keepInView(document.activeElement);   // 版面換位置時，正在打字的欄位要留在畫面裡
   }
 
+  function keepInView(el) {   // 已經看得到就不動，免得畫面亂跳
+    if (!el || !el.getBoundingClientRect) return;
+    var b = el.getBoundingClientRect();
+    if (b.top < 70 || b.bottom > window.innerHeight - 20) el.scrollIntoView({ block: 'center' });
+  }
   function renderPreservingComment() {
     if (draftTimer) flushDraftNow(false);   // 重畫前先把剛打的字存好
     var commentEl = document.getElementById('lx-comment-input');
@@ -4273,7 +4513,11 @@
       navIntent = navMode === 'back' ? 'back' : 'forward';
     }
     var el = e.target.closest('[data-act]');
-    if (!el) return;
+    if (!el) {   // 電腦版表格整列可點；正在選取文字時不跳頁
+      var row = e.target.closest('tr[data-href]');
+      if (row && !hashLink && !String(window.getSelection ? window.getSelection() : '').trim()) { navIntent = 'forward'; location.hash = row.getAttribute('data-href'); }
+      return;
+    }
     var act = el.getAttribute('data-act');
     if (Date.now() - sheetClosedAt < 350 && e.detail > 1) return;   // 在面板按鈕上連點兩下，第二下不能落到底下的按鈕
 
@@ -4502,6 +4746,7 @@
           renderPreservingComment();
         }, 5000);
       }
+      focusAfterDelete('del-row', delIdx, e.detail === 0 && hasContent);
       return;
     }
     if (act === 'sis-fetch') {
@@ -4554,7 +4799,7 @@
       return;
     }
     if (act === 'del-file') {
-      var fId = el.getAttribute('data-file');
+      var fId = el.getAttribute('data-file'), posF = sameActs(el).indexOf(el);
       var atF = (item.files || []).map(function (o) { return o.id; }).indexOf(fId);
       var removedF = runLocal(function () { return LX.removeFile(item.id, fId); });
       renderPreservingComment();
@@ -4563,6 +4808,7 @@
           runLocal(function () { LX.restoreFile(item.id, removedF, atF); });
           renderPreservingComment();
         }, 5000);
+        focusAfterDelete('del-file', posF, e.detail === 0);
       }
       return;
     }
@@ -4575,22 +4821,23 @@
     }
     if (act === 'log-filter-all') {
       ensureLogViewState(item.id);
+      logViewState.query = '';
       logViewState.onlyFlagged = false;
       logViewState.month = '';
-      renderPreservingComment();
+      renderKeepFocus();
       return;
     }
     if (act === 'log-filter-flag') {
       ensureLogViewState(item.id);
       logViewState.onlyFlagged = !logViewState.onlyFlagged;
-      renderPreservingComment();
+      renderKeepFocus();
       return;
     }
     if (act === 'log-filter-month') {
       ensureLogViewState(item.id);
       var mVal = el.getAttribute('data-month') || '';
       logViewState.month = logViewState.month === mVal ? '' : mVal;
-      renderPreservingComment();
+      renderKeepFocus();
       return;
     }
     if (act === 'log-clear-filter') {
@@ -4610,7 +4857,7 @@
       return;
     }
     if (act === 'del-log') {
-      var eId = el.getAttribute('data-entry');
+      var eId = el.getAttribute('data-entry'), posE = sameActs(el).indexOf(el);
       var wasValidDel = item.def.sup && LX.signStatus(item) === 'valid';
       var atE = (item.log || []).map(function (o) { return o.id; }).indexOf(eId);
       var removedE = runLocal(function () { return LX.removeLog(item.id, eId); });
@@ -4622,6 +4869,7 @@
           runLocal(function () { LX.restoreLog(item.id, removedE, atE); });
           renderPreservingComment();
         }, 5000);
+        focusAfterDelete('del-log', posE, e.detail === 0);
       }
       return;
     }
@@ -4695,6 +4943,8 @@
           if (becameStaleLog) logMsg += '（內容已修改，需請老師重新簽名）';
           showToast(logMsg, null, becameStaleLog ? 4200 : 2800);
           restoreFocusTarget(targetAfter);
+          var savedRow = mqDesk.matches && pageEl.querySelector('[data-entry-row="' + savedEntry.id + '"]');
+          if (savedRow) { savedRow.classList.add('just-saved'); keepInView(savedRow); }
         }
       } finally {
         savingLog = false;
@@ -5070,8 +5320,18 @@
     }
   });
 
+  document.addEventListener('keydown', function (e) {   // Ctrl＋S：表單頁存草稿，不要跳出瀏覽器的另存新檔
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || String(e.key).toLowerCase() !== 's' || sheetEl.open || composing) return;
+    var sv = pageEl.querySelector('[data-act="save-draft"]');
+    if (sv) { e.preventDefault(); sv.click(); }
+  });
   appEl.addEventListener('compositionstart', function () { composing = true; });
-  appEl.addEventListener('compositionend', function () { composing = false; });
+  appEl.addEventListener('compositionend', function () {
+    composing = false;
+    if (pendingSyncRender && draftTimer === null) setTimeout(function () {   // 選字時延後的重畫，選完就補上；表單欄位由自動存檔那邊接手
+      if (pendingSyncRender && !composing && !sheetEl.open && draftTimer === null && !Object.keys(dirty).length) renderKeepFocus();
+    }, 0);
+  });
   appEl.addEventListener('focusout', function () {
     if (!pendingSyncRender) return;
     setTimeout(function () {
@@ -5183,6 +5443,7 @@
       }
     }
     var targetY = (isBack && routeScroll[nextHash] != null) ? routeScroll[nextHash] : 0;
+    if (mqDesk.matches && /^#\/notices?(\/|$)/.test(prevHash || '') && /^#\/notices?(\/|$)/.test(nextHash)) targetY = window.scrollY;   // 左邊列表留在原位，只換右邊內文
     currentRouteHash = nextHash;
 
     render();
@@ -5220,11 +5481,15 @@
       if (signPadCtrl) signPadCtrl.resize();
       return;
     }
-    if (!isTyping() && !sheetEl.open) renderPreservingComment();
+    if (!isTyping() && !sheetEl.open) renderKeepFocus();
+  }
+  function onDeskChange() {   // 版面整個不同，正在打字也要重畫；游標位置會還原
+    if (sheetEl.open || composing) pendingSyncRender = true; else renderKeepFocus();
   }
   if (mqWide.addEventListener) {
     mqWide.addEventListener('change', onMqChange);
     mqNarrow.addEventListener('change', onMqChange);
+    mqDesk.addEventListener('change', onDeskChange);
   }
 
   /* 跨分頁即時同步，且不打斷輸入中文字 */
@@ -5268,7 +5533,7 @@
       return;
     }
 
-    renderPreservingComment();
+    renderKeepFocus();
     if (stateChanged && fresh) {
       var smNow = LX.stateMeta(LX.displayState(fresh));
       showToast('狀態已更新：' + smNow.label, null, 3800);
